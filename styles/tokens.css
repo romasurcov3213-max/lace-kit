@@ -1,632 +1,1536 @@
-/* ==========================================================================
-   lace kit — styles/tokens.css
-   by bleeding lace
-   Токены, темы (dark / light / system), точечная сетка рабочего стола,
-   матовые окна, док, кнопки, бейджи, privacy-blur, tabular-nums.
-   Брейкпоинт вертикальной стопки: < 900px (дублируется в windowManager.js).
-   ========================================================================== */
+/* lace kit — js/storage.js
+ * by bleeding lace
+ * IndexedDB + localStorage fallback (+ in-memory last resort), schemaVersion 2,
+ * migrations, CRUD, JSON/CSV import-export, lace-pack validation,
+ * encrypted .lacekit backup (PBKDF2 + AES-GCM via Web Crypto).
+ */
 
-/* ---------- 1. Шрифты (веб-версии подключаются, только если не установлены в системе) ---------- */
-@font-face {
-  font-family: "Inter Web";
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-  src: url("../assets/fonts/Inter-Variable.woff2") format("woff2");
-}
-@font-face {
-  font-family: "JetBrains Mono Web";
-  font-style: normal;
-  font-weight: 100 800;
-  font-display: swap;
-  src: url("../assets/fonts/JetBrainsMono-Variable.woff2") format("woff2");
-}
+/* ======================================================================
+ * constants
+ * ==================================================================== */
+export const SCHEMA_VERSION = 2;
+export const DB_NAME = 'lacekit';
+export const DB_VERSION = 1;
+export const LS_PREFIX = 'lacekit:v2:';
+export const STORES = ['deals', 'layouts', 'settings', 'packs', 'meta'];
+const KEY_PATHS = { deals: 'id', layouts: 'id', settings: 'key', packs: 'id', meta: 'key' };
 
-/* ---------- 2. Статичные токены (не зависят от темы) ---------- */
-:root {
-  --font-sans: "Inter", "Inter Web", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "JetBrains Mono", "JetBrains Mono Web", ui-monospace, "SF Mono", "Cascadia Mono",
-    "Roboto Mono", Menlo, Consolas, monospace;
+export const STAGES = ['inbox', 'scoping', 'proposal', 'negotiation', 'won', 'lost'];
+export const ENTRY_TYPES = ['cold', 'invite', 'referral', 'inbound', 'repeat'];
+export const LANGS = ['en', 'uk', 'ru'];
+export const CURRENCIES = ['USD', 'EUR', 'GBP', 'UAH', 'PLN', 'CAD', 'AUD'];
+export const GAP_CATEGORIES = ['budget', 'deadline', 'deliverables', 'access', 'stakeholders', 'tech', 'content', 'legal', 'other'];
+export const OBJECTION_KEYS = [
+  'too_expensive', 'need_discount', 'found_cheaper', 'need_to_think',
+  'send_proposal_only', 'no_prepay', 'scope_creep_free', 'trial_task_free'
+];
+export const WINDOW_TYPES = [
+  'deals', 'inbox', 'margin', 'replies', 'objections', 'offer', 'scope', 'change',
+  'packs', 'milestones', 'decisions', 'roi', 'analytics', 'showcase'
+];
+export const PACK_CONTENT_KEYS = [
+  'objections', 'gapRules', 'replyTemplates', 'offerTemplates', 'scopeTemplates', 'themes', 'deals'
+];
 
-  --fs-2xs: 11px;
-  --fs-xs: 12px;
-  --fs-sm: 12.5px;
-  --fs-md: 13.5px;
-  --fs-lg: 15px;
-  --fs-xl: 18px;
-  --fs-2xl: 24px;
+const MAX_TEXT = 20000;
+const MAX_PACK_BYTES = 1.5 * 1024 * 1024;
+const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+const PBKDF2_ITERATIONS = 310000;
+const BACKUP_AAD = 'lacekit:backup:v2';
+const BACKUP_TYPE = 'lace-kit-backup';
 
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 20px;
-  --sp-6: 24px;
-  --sp-8: 32px;
-
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 10px;
-  --r-pill: 999px;
-  --win-radius: 10px;
-
-  --topbar-h: 40px;
-  --dock-h: 44px;
-  --footer-h: 28px;
-  --win-header-h: 36px;
-  --row-h: 34px;
-  --resize-edge: 6px;
-  --resize-corner: 14px;
-  --grid: 24px;
-
-  --ease: cubic-bezier(0.2, 0, 0, 1);
-  --dur-1: 0.12s;
-  --dur-2: 0.18s;
-
-  --blur-private: 6px;
-}
-
-/* ---------- 3. Тёмная тема (по умолчанию) ---------- */
-:root,
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --bg: #0b0d10;
-  --bg-elev: #0e1116;
-  --win: #11141a;
-  --win-2: #161a22;
-  --win-3: #1b202a;
-
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --hover: rgba(255, 255, 255, 0.04);
-  --pressed: rgba(255, 255, 255, 0.07);
-
-  --text: #e7e9ee;
-  --text-2: #a4aab6;
-  --text-3: #6f7684;
-
-  --accent: #6366f1;
-  --accent-hover: #7276f3;
-  --accent-press: #585bdf;
-  --accent-text: #9194f6;
-  --accent-soft: rgba(99, 102, 241, 0.14);
-  --accent-soft-2: rgba(99, 102, 241, 0.28);
-  --accent-line: rgba(99, 102, 241, 0.45);
-  --on-accent: #ffffff;
-
-  --ok: #4db38a;
-  --ok-soft: rgba(77, 179, 138, 0.14);
-  --warn: #d4a24c;
-  --warn-soft: rgba(212, 162, 76, 0.14);
-  --danger: #e06c68;
-  --danger-soft: rgba(224, 108, 104, 0.14);
-  --info: #6aa3d8;
-  --info-soft: rgba(106, 163, 216, 0.14);
-
-  --grid-dot: rgba(255, 255, 255, 0.05);
-  --backdrop: rgba(5, 6, 8, 0.55);
-  --scroll: rgba(255, 255, 255, 0.14);
-
-  --win-hl: inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --shadow-win: 0 4px 16px rgba(0, 0, 0, 0.28);
-  --shadow-win-focus: 0 8px 26px rgba(0, 0, 0, 0.36);
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
-}
-
-/* ---------- 4. Светлая тема ---------- */
-:root[data-theme="light"] {
-  color-scheme: light;
-
-  --bg: #f3f4f6;
-  --bg-elev: #fafafb;
-  --win: #ffffff;
-  --win-2: #f7f8fa;
-  --win-3: #eff1f4;
-
-  --border: rgba(11, 13, 16, 0.09);
-  --border-strong: rgba(11, 13, 16, 0.16);
-  --hover: rgba(11, 13, 16, 0.04);
-  --pressed: rgba(11, 13, 16, 0.07);
-
-  --text: #14171c;
-  --text-2: #4a5260;
-  --text-3: #7a8290;
-
-  --accent: #6366f1;
-  --accent-hover: #5558e6;
-  --accent-press: #4b4ed3;
-  --accent-text: #4f46e5;
-  --accent-soft: rgba(99, 102, 241, 0.1);
-  --accent-soft-2: rgba(99, 102, 241, 0.22);
-  --accent-line: rgba(99, 102, 241, 0.4);
-  --on-accent: #ffffff;
-
-  --ok: #1f8a62;
-  --ok-soft: rgba(31, 138, 98, 0.1);
-  --warn: #a9741a;
-  --warn-soft: rgba(169, 116, 26, 0.12);
-  --danger: #c4423d;
-  --danger-soft: rgba(196, 66, 61, 0.1);
-  --info: #2f73b3;
-  --info-soft: rgba(47, 115, 179, 0.1);
-
-  --grid-dot: rgba(11, 13, 16, 0.08);
-  --backdrop: rgba(20, 23, 28, 0.28);
-  --scroll: rgba(11, 13, 16, 0.2);
-
-  --win-hl: inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  --shadow-win: 0 2px 10px rgba(16, 24, 40, 0.06);
-  --shadow-win-focus: 0 6px 20px rgba(16, 24, 40, 0.1);
-  --shadow-pop: 0 12px 32px rgba(16, 24, 40, 0.14);
-}
-
-/* ---------- 4b. Тема «system»: следует prefers-color-scheme ---------- */
-@media (prefers-color-scheme: light) {
-  :root[data-theme="system"] {
-    color-scheme: light;
-
-    --bg: #f3f4f6;
-    --bg-elev: #fafafb;
-    --win: #ffffff;
-    --win-2: #f7f8fa;
-    --win-3: #eff1f4;
-
-    --border: rgba(11, 13, 16, 0.09);
-    --border-strong: rgba(11, 13, 16, 0.16);
-    --hover: rgba(11, 13, 16, 0.04);
-    --pressed: rgba(11, 13, 16, 0.07);
-
-    --text: #14171c;
-    --text-2: #4a5260;
-    --text-3: #7a8290;
-
-    --accent: #6366f1;
-    --accent-hover: #5558e6;
-    --accent-press: #4b4ed3;
-    --accent-text: #4f46e5;
-    --accent-soft: rgba(99, 102, 241, 0.1);
-    --accent-soft-2: rgba(99, 102, 241, 0.22);
-    --accent-line: rgba(99, 102, 241, 0.4);
-    --on-accent: #ffffff;
-
-    --ok: #1f8a62;
-    --ok-soft: rgba(31, 138, 98, 0.1);
-    --warn: #a9741a;
-    --warn-soft: rgba(169, 116, 26, 0.12);
-    --danger: #c4423d;
-    --danger-soft: rgba(196, 66, 61, 0.1);
-    --info: #2f73b3;
-    --info-soft: rgba(47, 115, 179, 0.1);
-
-    --grid-dot: rgba(11, 13, 16, 0.08);
-    --backdrop: rgba(20, 23, 28, 0.28);
-    --scroll: rgba(11, 13, 16, 0.2);
-
-    --win-hl: inset 0 1px 0 rgba(255, 255, 255, 0.7);
-    --shadow-win: 0 2px 10px rgba(16, 24, 40, 0.06);
-    --shadow-win-focus: 0 6px 20px rgba(16, 24, 40, 0.1);
-    --shadow-pop: 0 12px 32px rgba(16, 24, 40, 0.14);
+/* ======================================================================
+ * errors + events
+ * ==================================================================== */
+export class StorageError extends Error {
+  constructor(code, message, extra) {
+    super(message || code);
+    this.name = 'StorageError';
+    this.code = code;
+    if (extra) this.details = extra;
   }
 }
 
-/* Плотность */
-:root[data-density="compact"] {
-  --win-header-h: 32px;
-  --row-h: 28px;
-  --fs-md: 13px;
+export const events = new EventTarget();
+function emit(type, detail = {}) {
+  try { events.dispatchEvent(new CustomEvent(type, { detail })); } catch (_) { /* noop */ }
+  if (type !== 'change') {
+    try { events.dispatchEvent(new CustomEvent('change', { detail: { ...detail, topic: type } })); } catch (_) { /* noop */ }
+  }
+}
+export function on(type, fn) {
+  const h = (e) => fn(e.detail, e);
+  events.addEventListener(type, h);
+  return () => events.removeEventListener(type, h);
 }
 
-/* ---------- 5. База ---------- */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-html {
-  -webkit-text-size-adjust: 100%;
-  background: var(--bg);
-  height: 100%;
-}
-body {
-  margin: 0;
-  min-height: 100%;
-  height: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: var(--fs-md);
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-}
-h1, h2, h3, h4, h5, h6, p { margin: 0; }
-h1, h2, h3, h4 { font-weight: 600; letter-spacing: -0.01em; }
-a { color: var(--accent-text); text-decoration: none; }
-a:hover { text-decoration: underline; }
-button, input, select, textarea { font: inherit; color: inherit; }
-[hidden] { display: none !important; }
-::selection { background: var(--accent-soft-2); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-* { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb {
-  background: var(--scroll);
-  border-radius: 10px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
-.lk-sr-only {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-}
-.lk-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ======================================================================
+ * small helpers
+ * ==================================================================== */
+export const nowIso = () => new Date().toISOString();
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const arr = (v) => (Array.isArray(v) ? v : []);
+const clone = (v) => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+const round1 = (n) => Math.round(n * 10) / 10;
+const round2 = (n) => Math.round(n * 100) / 100;
 
-/* ---------- 6. Числа: tabular-nums для сумм, часов, процентов, скоринга, окупаемости ---------- */
-.lk-num, .lk-amount, .lk-money, .lk-pct, .lk-hours, .lk-score, .lk-roi, .lk-mult,
-[data-num], time, output, input[type="number"],
-.lk-table td.is-num, .lk-table th.is-num,
-.lk-kv__v, .lk-badge, .lk-meter, .lk-kbd, .lk-dock__item {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
+function str(v, def = '', max = 2000) {
+  if (v === null || v === undefined) return def;
+  const s = typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : def;
+  return s.length > max ? s.slice(0, max) : s;
 }
-.lk-mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums slashed-zero;
-  font-feature-settings: "tnum" 1, "zero" 1;
-  letter-spacing: -0.01em;
+function num(v, def = 0, min = -Infinity, max = Infinity) {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  const x = typeof n === 'number' && Number.isFinite(n) ? n : def;
+  return Math.min(max, Math.max(min, x));
 }
-.lk-amount, .lk-money { font-weight: 550; }
-
-/* ---------- 7. Оболочка приложения ---------- */
-.lk-app {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  height: 100vh;
-  height: 100dvh;
-  background: var(--bg);
+function int(v, def = 0, min = -Infinity, max = Infinity) { return Math.round(num(v, def, min, max)); }
+function bool(v, def = false) {
+  if (typeof v === 'boolean') return v;
+  if (v === 'true' || v === '1' || v === 1) return true;
+  if (v === 'false' || v === '0' || v === 0) return false;
+  return def;
+}
+function oneOf(v, list, def) { return list.includes(v) ? v : def; }
+function isoOrNull(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+function dateOnly(v) {
+  const iso = isoOrNull(v);
+  return iso ? iso.slice(0, 10) : '';
+}
+function validId(v) { return typeof v === 'string' && /^[A-Za-z0-9_\-:.]{1,80}$/.test(v); }
+function rnd(len = 8) {
+  const a = new Uint8Array(len);
+  (globalThis.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => { a[i] = Math.floor(Math.random() * 256); });
+  return Array.from(a, (b) => (b % 36).toString(36)).join('');
+}
+export function uid(prefix = 'id') { return `${prefix}_${Date.now().toString(36)}${rnd(6)}`; }
+const sid = () => `x${rnd(8)}`;
+const vid = (v) => (validId(v) ? v : sid());
+function list(v, fn, max = 200) { return arr(v).slice(0, max).map(fn).filter(Boolean); }
+function strList(v, max = 100, len = 300) { return arr(v).slice(0, max).map((x) => str(x, '', len)).filter(Boolean); }
+function deepMerge(target, patch) {
+  if (!isObj(patch)) return target;
+  for (const k of Object.keys(patch)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const pv = patch[k];
+    if (isObj(pv) && isObj(target[k])) deepMerge(target[k], pv);
+    else target[k] = pv;
+  }
+  return target;
+}
+function langMap(v, max = 2000) {
+  const o = isObj(v) ? v : {};
+  const out = {};
+  for (const l of LANGS) if (typeof o[l] === 'string' && o[l].trim()) out[l] = o[l].slice(0, max);
+  return out;
 }
 
-.lk-topbar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: var(--topbar-h);
-  padding: 0 var(--sp-3);
-  background: var(--bg-elev);
-  border-bottom: 1px solid var(--border);
-  position: relative;
-  z-index: 5000;
-}
-.lk-topbar__group { display: flex; align-items: center; gap: var(--sp-1); }
-.lk-topbar__spacer { flex: 1 1 auto; }
-
-/* Марка: «lace kit» + «by bleeding lace» — строго нижний регистр */
-.lk-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  text-transform: lowercase;
-  white-space: nowrap;
-  user-select: none;
-}
-.lk-brand__glyph {
-  width: 14px; height: 14px; border-radius: 4px;
-  border: 1.5px solid var(--accent);
-  position: relative; flex: none;
-}
-.lk-brand__glyph::after {
-  content: ""; position: absolute; inset: 3px; border-radius: 50%;
-  background: var(--accent);
-}
-.lk-brand__mark { font-weight: 600; font-size: var(--fs-md); letter-spacing: -0.02em; }
-.lk-brand__by {
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  color: var(--text-3);
-  text-transform: lowercase;
+/* ======================================================================
+ * backends: IndexedDB / localStorage / memory
+ * ==================================================================== */
+function openIdb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('indexedDB unavailable'));
+    let req;
+    try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch (e) { return reject(e); }
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      for (const s of STORES) {
+        if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: KEY_PATHS[s] });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('indexedDB open failed'));
+    req.onblocked = () => reject(new Error('indexedDB blocked'));
+  });
 }
 
-.lk-cmdk-trigger {
-  display: inline-flex; align-items: center; gap: var(--sp-2);
-  height: 26px; min-width: 200px; padding: 0 var(--sp-2) 0 var(--sp-3);
-  color: var(--text-3); background: var(--win);
-  border: 1px solid var(--border); border-radius: var(--r-md);
-  cursor: pointer; font-size: var(--fs-sm);
-}
-.lk-cmdk-trigger:hover { border-color: var(--border-strong); color: var(--text-2); }
-.lk-cmdk-trigger .lk-kbd { margin-left: auto; }
-
-.lk-footer {
-  display: flex; align-items: center; gap: var(--sp-3);
-  height: var(--footer-h); padding: 0 var(--sp-3);
-  background: var(--bg-elev); border-top: 1px solid var(--border);
-  color: var(--text-3); font-size: var(--fs-2xs);
-}
-.lk-footer__brand { text-transform: lowercase; font-family: var(--font-mono); }
-.lk-footer__spacer { flex: 1; }
-
-/* ---------- 8. Рабочий стол + точечная сетка ---------- */
-.lk-desktop {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  background-color: var(--bg);
-  background-image: radial-gradient(circle, var(--grid-dot) 1px, transparent 1.3px);
-  background-size: var(--grid) var(--grid);
-  background-position: calc(var(--grid) / 2) calc(var(--grid) / 2);
-}
-:root[data-grid="off"] .lk-desktop { background-image: none; }
-
-/* ---------- 9. Окна ---------- */
-.lk-window {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--w, 640px);
-  height: var(--h, 420px);
-  min-width: 280px;
-  min-height: 160px;
-  transform: translate3d(var(--x, 0px), var(--y, 0px), 0);
-  z-index: var(--z, 1);
-  display: flex;
-  flex-direction: column;
-  background: var(--win);               /* матовое: сплошная заливка, без blur */
-  border: 1px solid var(--border);
-  border-radius: var(--win-radius);
-  box-shadow: var(--win-hl), var(--shadow-win);
-  overflow: hidden;
-  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
-  animation: lk-fade-in var(--dur-2) var(--ease);
-}
-@keyframes lk-fade-in { from { opacity: 0; } to { opacity: 1; } }
-
-.lk-window[data-focused="true"] {
-  border-color: var(--border-strong);
-  box-shadow: var(--win-hl), var(--shadow-win-focus);
-}
-.lk-window[data-pinned="true"] { z-index: calc(var(--z, 1) + 5000); }
-.lk-window.is-animating {
-  transition: transform var(--dur-2) var(--ease), width var(--dur-2) var(--ease),
-    height var(--dur-2) var(--ease), left var(--dur-2) var(--ease), top var(--dur-2) var(--ease),
-    border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
-}
-.lk-window.is-dragging, .lk-window.is-resizing {
-  transition: none;
-  user-select: none;
-  -webkit-user-select: none;
+function idbBackend(db) {
+  const run = (store, mode, fn) => new Promise((resolve, reject) => {
+    let req;
+    let t;
+    try {
+      t = db.transaction(store, mode);
+      req = fn(t.objectStore(store));
+    } catch (e) { return reject(e); }
+    t.oncomplete = () => resolve(req ? req.result : undefined);
+    t.onerror = () => reject(t.error || new Error('idb transaction failed'));
+    t.onabort = () => {
+      const err = t.error;
+      reject(err && err.name === 'QuotaExceededError' ? new StorageError('QUOTA', 'storage quota exceeded') : (err || new Error('idb aborted')));
+    };
+  });
+  return {
+    kind: 'indexeddb',
+    getAll: (s) => run(s, 'readonly', (o) => o.getAll()),
+    get: (s, k) => run(s, 'readonly', (o) => o.get(k)),
+    put: (s, v) => run(s, 'readwrite', (o) => o.put(v)),
+    putMany: (s, vs) => run(s, 'readwrite', (o) => { let last; for (const v of vs) last = o.put(v); return last; }),
+    del: (s, k) => run(s, 'readwrite', (o) => o.delete(k)),
+    clear: (s) => run(s, 'readwrite', (o) => o.clear())
+  };
 }
 
-.lk-window[data-state="minimized"] { display: none; }
-.lk-window[data-state="maximized"] {
-  transform: none; left: 0; top: 0; width: 100%; height: 100%; border-radius: 0;
+function memoryArea() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { m.set(k, String(v)); },
+    removeItem: (k) => { m.delete(k); }
+  };
 }
-.lk-window[data-state="snapped-left"] {
-  transform: none; left: 0; top: 0; width: 50%; height: 100%;
-  border-radius: 0 var(--win-radius) var(--win-radius) 0;
-}
-.lk-window[data-state="snapped-right"] {
-  transform: none; left: 50%; top: 0; width: 50%; height: 100%;
-  border-radius: var(--win-radius) 0 0 var(--win-radius);
-}
-
-.lk-window__header {
-  display: flex; align-items: center; gap: var(--sp-2);
-  flex: none; height: var(--win-header-h);
-  padding: 0 var(--sp-1) 0 var(--sp-3);
-  background: var(--win-2);
-  border-bottom: 1px solid var(--border);
-  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
-}
-.lk-window.is-dragging .lk-window__header { cursor: grabbing; }
-.lk-window__icon { width: 14px; height: 14px; color: var(--text-3); flex: none; }
-.lk-window__title {
-  flex: 1 1 auto; min-width: 0;
-  font-size: var(--fs-sm); font-weight: 550; color: var(--text-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.lk-window[data-focused="true"] .lk-window__title { color: var(--text); }
-.lk-window__controls { display: flex; align-items: center; gap: 2px; flex: none; }
-
-.lk-window__body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--sp-4); }
-.lk-window__body--flush { padding: 0; }
-.lk-window__status {
-  flex: none; display: flex; align-items: center; gap: var(--sp-3);
-  height: 24px; padding: 0 var(--sp-3);
-  border-top: 1px solid var(--border); color: var(--text-3); font-size: var(--fs-2xs);
-  background: var(--win);
+function pickArea() {
+  try {
+    const t = '__lk_probe__';
+    localStorage.setItem(t, '1');
+    localStorage.removeItem(t);
+    return { area: localStorage, kind: 'localstorage' };
+  } catch (_) {
+    return { area: memoryArea(), kind: 'memory' };
+  }
 }
 
-/* Кнопки окна (иконки — CSS-маски, без внешних файлов) */
-.lk-wbtn {
-  display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
-  border: 0; border-radius: var(--r-sm); background: transparent;
-  color: var(--text-3); cursor: pointer; touch-action: manipulation;
-}
-.lk-wbtn::before {
-  content: ""; width: 12px; height: 12px; background: currentColor;
-  -webkit-mask: var(--ico) center / contain no-repeat;
-  mask: var(--ico) center / contain no-repeat;
-}
-.lk-wbtn:hover { background: var(--hover); color: var(--text); }
-.lk-wbtn:active { background: var(--pressed); }
-.lk-wbtn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
-.lk-wbtn[data-act="close"]:hover { background: var(--danger-soft); color: var(--danger); }
-.lk-wbtn[data-act="min"] {
-  --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6h7'/%3E%3C/svg%3E");
-}
-.lk-wbtn[data-act="max"] {
-  --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='7' height='7' rx='1'/%3E%3C/svg%3E");
-}
-.lk-window[data-state="maximized"] .lk-wbtn[data-act="max"] {
-  --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 2.5h5v5M2.5 4.5h5v5h-5z'/%3E%3C/svg%3E");
-}
-.lk-wbtn[data-act="close"] {
-  --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3l6 6M9 3l-6 6'/%3E%3C/svg%3E");
-}
-.lk-wbtn[data-act="pin"] {
-  --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.2 1.8l3 3-1.4.6-1.7 1.9.1 1.6-.8.8-2-2L2.2 10.2l-.4-.4 2.4-2.4-2-2 .8-.8 1.6.1 1.9-1.7z'/%3E%3C/svg%3E");
+function lsBackend({ area, kind }) {
+  const read = (s) => {
+    try {
+      const raw = area.getItem(LS_PREFIX + s);
+      const o = raw ? JSON.parse(raw) : {};
+      return isObj(o) ? o : {};
+    } catch (_) { return {}; }
+  };
+  const write = (s, o) => {
+    try { area.setItem(LS_PREFIX + s, JSON.stringify(o)); } catch (e) {
+      if (e && (e.name === 'QuotaExceededError' || e.code === 22)) throw new StorageError('QUOTA', 'storage quota exceeded');
+      throw e;
+    }
+  };
+  return {
+    kind,
+    getAll: async (s) => Object.values(read(s)),
+    get: async (s, k) => read(s)[k],
+    put: async (s, v) => { const o = read(s); o[v[KEY_PATHS[s]]] = v; write(s, o); },
+    putMany: async (s, vs) => { const o = read(s); for (const v of vs) o[v[KEY_PATHS[s]]] = v; write(s, o); },
+    del: async (s, k) => { const o = read(s); delete o[k]; write(s, o); },
+    clear: async (s) => { write(s, {}); }
+  };
 }
 
-/* Ресайз за края и углы (Pointer Events на стороне JS) */
-.lk-resize { position: absolute; z-index: 3; touch-action: none; }
-.lk-resize[data-edge="n"]  { top: 0; left: var(--resize-corner); right: var(--resize-corner); height: var(--resize-edge); cursor: ns-resize; }
-.lk-resize[data-edge="s"]  { bottom: 0; left: var(--resize-corner); right: var(--resize-corner); height: var(--resize-edge); cursor: ns-resize; }
-.lk-resize[data-edge="e"]  { right: 0; top: var(--resize-corner); bottom: var(--resize-corner); width: var(--resize-edge); cursor: ew-resize; }
-.lk-resize[data-edge="w"]  { left: 0; top: var(--resize-corner); bottom: var(--resize-corner); width: var(--resize-edge); cursor: ew-resize; }
-.lk-resize[data-edge="ne"] { top: 0; right: 0; width: var(--resize-corner); height: var(--resize-corner); cursor: nesw-resize; }
-.lk-resize[data-edge="nw"] { top: 0; left: 0; width: var(--resize-corner); height: var(--resize-corner); cursor: nwse-resize; }
-.lk-resize[data-edge="se"] { bottom: 0; right: 0; width: var(--resize-corner); height: var(--resize-corner); cursor: nwse-resize; }
-.lk-resize[data-edge="sw"] { bottom: 0; left: 0; width: var(--resize-corner); height: var(--resize-corner); cursor: nesw-resize; }
-.lk-window[data-state="maximized"] .lk-resize,
-.lk-window[data-state="snapped-left"] .lk-resize,
-.lk-window[data-state="snapped-right"] .lk-resize { display: none; }
-
-/* Превью-контур snap */
-.lk-snap-preview {
-  position: absolute; top: 6px; bottom: 6px; width: calc(50% - 9px);
-  z-index: 3000; pointer-events: none;
-  border: 1px dashed var(--accent-line);
-  background: var(--accent-soft);
-  border-radius: var(--win-radius);
-  opacity: 0; transition: opacity var(--dur-1) var(--ease);
-}
-.lk-snap-preview[data-side="left"] { left: 6px; }
-.lk-snap-preview[data-side="right"] { right: 6px; }
-.lk-snap-preview[data-visible="true"] { opacity: 1; }
-
-/* ---------- 10. Нижний док ---------- */
-.lk-dock {
-  display: flex; align-items: center; gap: 6px;
-  min-height: var(--dock-h); padding: 6px var(--sp-3);
-  background: var(--bg-elev); border-top: 1px solid var(--border);
-  overflow-x: auto; position: relative; z-index: 4000;
-}
-.lk-dock__label {
-  flex: none; font-family: var(--font-mono); font-size: var(--fs-2xs);
-  color: var(--text-3); text-transform: lowercase; margin-right: var(--sp-1);
-}
-.lk-dock__item {
-  display: inline-flex; align-items: center; gap: var(--sp-2);
-  flex: none; height: 30px; padding: 0 var(--sp-3);
-  color: var(--text-2); background: var(--win);
-  border: 1px solid var(--border); border-radius: var(--r-md);
-  font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
-  transition: background var(--dur-1), border-color var(--dur-1), color var(--dur-1);
-}
-.lk-dock__item:hover { color: var(--text); background: var(--win-2); border-color: var(--border-strong); }
-.lk-dock__item[data-pinned="true"]::after {
-  content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent);
-}
-.lk-dock__empty { color: var(--text-3); font-size: var(--fs-xs); }
-
-/* ---------- 11. Командная палитра ---------- */
-.lk-palette { position: fixed; inset: 0; z-index: 9000; display: grid; justify-items: center; align-items: start; padding-top: 14vh; }
-.lk-palette__backdrop { position: absolute; inset: 0; background: var(--backdrop); }
-.lk-palette__panel {
-  position: relative; width: min(560px, 92vw); max-height: 60vh;
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--win); border: 1px solid var(--border-strong);
-  border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
-}
-.lk-palette__input {
-  width: 100%; height: 46px; padding: 0 var(--sp-4);
-  background: transparent; border: 0; border-bottom: 1px solid var(--border);
-  font-size: var(--fs-lg); outline: none;
-}
-.lk-palette__list { overflow: auto; padding: var(--sp-1); margin: 0; list-style: none; }
-.lk-palette__group { padding: var(--sp-2) var(--sp-3) var(--sp-1); font-size: var(--fs-2xs); color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; }
-.lk-palette__item {
-  display: flex; align-items: center; gap: var(--sp-3);
-  height: 34px; padding: 0 var(--sp-3); border-radius: var(--r-md);
-  color: var(--text-2); cursor: pointer;
-}
-.lk-palette__item[aria-selected="true"] { background: var(--accent-soft); color: var(--text); }
-.lk-palette__item .lk-kbd { margin-left: auto; }
-
-.lk-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  font: 500 10.5px/1 var(--lk-font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  color: var(--lk-text-dim, #9aa3b2);
-  background: var(--lk-surface-2, #161a22);
-  border: 1px solid var(--lk-border, rgba(255, 255, 255, 0.08));
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  user-select: none;
-}
-.lk-kbd + .lk-kbd { margin-left: 2px; }
-.lk-kbd-group { display: inline-flex; align-items: center; gap: 2px; }
-
-/* ---------- numbers & mono ---------- */
-.lk-num,
-.lk-money,
-.lk-pct,
-.lk-hours,
-.lk-score,
-.lk-roi,
-time,
-output {
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1, "zero" 0;
-}
-.lk-mono {
-  font-family: var(--lk-font-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-variant-numeric: tabular-nums;
-}
-.lk-num-right { text-align: right; }
-.lk-num-strong { font-weight: 600; color: var(--lk-text, #e7eaf0); }
-.lk-pos { color: var(--lk-success, #34b27b); }
-.lk-neg { color: var(--lk-danger, #e5534b); }
-.lk-warn { color: var(--lk-warning, #d9a441); }
-
-/* ---------- privacy mode (amounts + client names) ---------- */
-:root[data-privacy="on"] .lk-money,
-:root[data-privacy="on"] .lk-client,
-:root[data-privacy="on"] .lk-privacy-blur,
-:root.lk-privacy-on .lk-money,
-:root.lk-privacy-on .lk-client,
-:root.lk-privacy-on .lk-privacy-blur,
-body[data-privacy="on"] .lk-money,
-body[data-privacy="on"] .lk-client,
-body[data-privacy="on"] .lk-privacy-blur {
-  filter: blur(6px);
-  opacity: 0.85;
-  user-select: none;
-  transition: filter 160ms ease;
-  pointer-events: auto;
-}
-:root[data-privacy="on"] .lk-privacy-blur--strong,
-:root.lk-privacy-on .lk-privacy-blur--strong { filter: blur(10px); }
-@media print {
-  :root[data-privacy="on"] .lk-money,
-  :root[data-privacy="on"] .lk-client,
-  :root[data-privacy="on"] .lk-privacy-blur { filter: blur(6px); }
+/* ======================================================================
+ * normalizers (schemaVersion 2 contract)
+ * ==================================================================== */
+export function scoreTotal(f) {
+  const w = { budgetFit: 0.25, clarity: 0.25, clientQuality: 0.2, scopeSafety: 0.15, timeline: 0.15 };
+  let t = 0;
+  for (const k of Object.keys(w)) t += num(f[k], 0, 0, 100) * w[k];
+  return Math.round(t);
 }
 
-/* ---------- form controls ---------- */
-.lk-input,
-.lk-select,
-.lk-textarea {
-  width: 100%;
-  min-height: 30px;
-  padding: 5px 9px;
-  font: 400 13px/1.4 var(--lk-font-sans, Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  color: var(--lk-text, #e7eaf0);
-  background: var(--lk-bg, #0b0d10);
-  border: 1px solid var(--lk-border, rgba(255, 255, 255, 0.08));
-  border-radius: 7px;
-  outline: none;
-  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+export function calcMargin(m) {
+  const effHours = m.estimatedHours * (1 + m.bufferPct / 100);
+  const net = m.quote * (1 - (m.feesPct + m.overheadPct) / 100);
+  m.realRate = effHours > 0 ? round2(net / effHours) : 0;
+  m.marginPct = net > 0 && effHours > 0 ? round1(((net - m.hourlyTarget * effHours) / net) * 100) : 0;
+  return m;
 }
-.lk-textarea { min-height: 72px; resize: vertical; }
-.lk-input::placeholder,
-.lk-textarea::placeholder { color: var(--lk-text-faint, #5f6675); 
+
+export function normalizeDeal(input) {
+  const s = isObj(input) ? input : {};
+  const now = nowIso();
+  const c = isObj(s.client) ? s.client : {};
+  const src = isObj(s.source) ? s.source : {};
+  const b = isObj(s.budget) ? s.budget : {};
+  const br = isObj(s.brief) ? s.brief : {};
+  const sc = isObj(s.score) ? s.score : {};
+  const sf = isObj(sc.factors) ? sc.factors : {};
+  const m = isObj(s.margin) ? s.margin : {};
+  const o = isObj(s.offer) ? s.offer : {};
+  const scp = isObj(s.scope) ? s.scope : {};
+  const r = isObj(s.roi) ? s.roi : {};
+
+  const stage = oneOf(s.stage, STAGES, 'inbox');
+  const factors = {
+    budgetFit: int(sf.budgetFit, 50, 0, 100),
+    clarity: int(sf.clarity, 50, 0, 100),
+    clientQuality: int(sf.clientQuality, 50, 0, 100),
+    scopeSafety: int(sf.scopeSafety, 50, 0, 100),
+    timeline: int(sf.timeline, 50, 0, 100)
+  };
+  const margin = calcMargin({
+    hourlyTarget: num(m.hourlyTarget, 60, 0, 10000),
+    estimatedHours: num(m.estimatedHours, 0, 0, 100000),
+    bufferPct: num(m.bufferPct, 20, 0, 300),
+    overheadPct: num(m.overheadPct, 10, 0, 90),
+    feesPct: num(m.feesPct, 0, 0, 90),
+    quote: num(m.quote, 0, 0, 1e9),
+    realRate: 0,
+    marginPct: 0
+  });
+  const changeRequests = list(s.changeRequests, (x) => {
+    if (!isObj(x)) return null;
+    const hours = num(x.hours, 0, 0, 10000);
+    const rate = num(x.rate, margin.hourlyTarget, 0, 100000);
+    return {
+      id: vid(x.id),
+      title: str(x.title, 'change request', 200),
+      description: str(x.description, '', 2000),
+      hours,
+      rate,
+      price: x.price !== undefined ? num(x.price, 0, 0, 1e9) : round2(hours * rate),
+      status: oneOf(x.status, ['draft', 'sent', 'approved', 'rejected'], 'draft'),
+      createdAt: isoOrNull(x.createdAt) || now,
+      decidedAt: isoOrNull(x.decidedAt)
+    };
+  });
+  const approvedSum = changeRequests.filter((x) => x.status === 'approved').reduce((a, x) => a + x.price, 0);
+  const total = Number.isFinite(sc.total) ? int(sc.total, 0, 0, 100) : scoreTotal(factors);
+
+  const deal = {
+    id: validId(s.id) ? s.id : uid('deal'),
+    schemaVersion: SCHEMA_VERSION,
+    title: str(s.title, 'untitled deal', 200),
+    stage,
+    language: oneOf(s.language, LANGS, 'en'),
+    currency: oneOf(s.currency, CURRENCIES, 'USD'),
+    client: {
+      name: str(c.name, '', 120),
+      company: str(c.company, '', 160),
+      email: str(c.email, '', 200),
+      country: str(c.country, '', 80),
+      timezone: str(c.timezone, '', 60)
+    },
+    source: {
+      platform: str(src.platform, 'direct', 60),
+      url: str(src.url, '', 500),
+      entryType: oneOf(src.entryType, ENTRY_TYPES, 'cold'),
+      receivedAt: isoOrNull(src.receivedAt) || now
+    },
+    budget: {
+      min: num(b.min, 0, 0, 1e9),
+      max: num(b.max, num(b.min, 0, 0, 1e9), 0, 1e9),
+      type: oneOf(b.type, ['fixed', 'hourly'], 'fixed')
+    },
+    brief: {
+      raw: str(br.raw, '', MAX_TEXT),
+      summary: str(br.summary, '', 1000),
+      deadline: dateOnly(br.deadline),
+      deliverables: strList(br.deliverables, 50, 200)
+    },
+    gaps: list(s.gaps, (x) => isObj(x) ? {
+      id: vid(x.id),
+      category: oneOf(x.category, GAP_CATEGORIES, 'other'),
+      question: str(x.question, '', 500),
+      severity: oneOf(x.severity, ['low', 'med', 'high'], 'med'),
+      resolved: bool(x.resolved, false)
+    } : null, 100),
+    score: { total, factors, updatedAt: isoOrNull(sc.updatedAt) || now },
+    margin,
+    offer: {
+      tiers: list(o.tiers, (x) => isObj(x) ? {
+        id: vid(x.id),
+        name: str(x.name, 'tier', 80),
+        price: num(x.price, 0, 0, 1e9),
+        hours: num(x.hours, 0, 0, 100000),
+        features: strList(x.features, 30, 200),
+        recommended: bool(x.recommended, false)
+      } : null, 6),
+      addons: list(o.addons, (x) => isObj(x) ? {
+        id: vid(x.id),
+        label: str(x.label, 'add-on', 120),
+        price: num(x.price, 0, 0, 1e9),
+        hours: num(x.hours, 0, 0, 100000),
+        selected: bool(x.selected, false)
+      } : null, 30),
+      selectedTier: str(o.selectedTier, '', 80),
+      themeId: str(o.themeId, 'default', 80),
+      validUntil: dateOnly(o.validUntil)
+    },
+    scope: {
+      items: list(scp.items, (x) => isObj(x) ? {
+        id: vid(x.id),
+        label: str(x.label, '', 200),
+        hours: num(x.hours, 0, 0, 100000),
+        included: bool(x.included, true)
+      } : null, 100),
+      exclusions: strList(scp.exclusions, 50, 240),
+      assumptions: strList(scp.assumptions, 50, 240),
+      revisionsIncluded: int(scp.revisionsIncluded, 2, 0, 50),
+      frozenAt: isoOrNull(scp.frozenAt)
+    },
+    changeRequests,
+    milestones: list(s.milestones, (x) => isObj(x) ? {
+      id: vid(x.id),
+      title: str(x.title, 'milestone', 160),
+      amount: num(x.amount, 0, 0, 1e9),
+      dueDate: dateOnly(x.dueDate),
+      status: oneOf(x.status, ['planned', 'invoiced', 'paid', 'overdue'], 'planned'),
+      invoiceId: str(x.invoiceId, '', 80)
+    } : null, 50),
+    invoices: list(s.invoices, (x) => isObj(x) ? {
+      id: vid(x.id),
+      number: str(x.number, '', 40),
+      milestoneId: str(x.milestoneId, '', 80),
+      amount: num(x.amount, 0, 0, 1e9),
+      issuedAt: dateOnly(x.issuedAt),
+      dueAt: dateOnly(x.dueAt),
+      paidAt: dateOnly(x.paidAt),
+      status: oneOf(x.status, ['draft', 'sent', 'paid', 'overdue', 'void'], 'draft'),
+      note: str(x.note, '', 500)
+    } : null, 100),
+    decisions: list(s.decisions, (x) => isObj(x) ? {
+      id: vid(x.id),
+      at: isoOrNull(x.at) || now,
+      kind: oneOf(x.kind, ['scope', 'price', 'deadline', 'process', 'other'], 'other'),
+      text: str(x.text, '', 1000),
+      by: oneOf(x.by, ['client', 'me', 'both'], 'both'),
+      channel: oneOf(x.channel, ['call', 'email', 'chat', 'meeting'], 'chat')
+    } : null, 300),
+    objections: list(s.objections, (x) => isObj(x) ? {
+      id: vid(x.id),
+      key: oneOf(x.key, OBJECTION_KEYS, 'too_expensive'),
+      status: oneOf(x.status, ['open', 'handled', 'lost'], 'open'),
+      note: str(x.note, '', 500),
+      at: isoOrNull(x.at) || now
+    } : null, 50),
+    replies: list(s.replies, (x) => isObj(x) ? {
+      id: vid(x.id),
+      at: isoOrNull(x.at) || now,
+      lang: oneOf(x.lang, LANGS, 'en'),
+      mode: oneOf(x.mode, ['offline', 'openrouter', 'gemini'], 'offline'),
+      entryType: oneOf(x.entryType, ENTRY_TYPES, 'cold'),
+      text: str(x.text, '', MAX_TEXT),
+      outcome: oneOf(x.outcome, ['none', 'sent', 'replied', 'won', 'lost'], 'none')
+    } : null, 100),
+    roi: {
+      savedHours: num(r.savedHours, 0, 0, 100000),
+      extraRevenue: round2(approvedSum)
+    },
+    tags: strList(s.tags, 20, 40),
+    notes: str(s.notes, '', MAX_TEXT),
+    closeReason: str(s.closeReason, '', 500),
+    archived: bool(s.archived, false),
+    createdAt: isoOrNull(s.createdAt) || now,
+    updatedAt: isoOrNull(s.updatedAt) || now,
+    closedAt: stage === 'won' || stage === 'lost' ? (isoOrNull(s.closedAt) || now) : null
+  };
+  return deal;
+}
+
+export function defaultSettings() {
+  return {
+    key: 'settings',
+    schemaVersion: SCHEMA_VERSION,
+    theme: 'dark',
+    locale: 'en',
+    defaultCurrency: 'USD',
+    hourlyTarget: 60,
+    privacy: { enabled: false, blurAmounts: true, blurNames: true },
+    license: { tier: 'base', key: '', email: '', activatedAt: null },
+    ai: { provider: 'offline', model: '', apiKey: '' },
+    ui: { snap: true, density: 'comfortable', toasts: true }
+  };
+}
+
+export function normalizeSettings(input) {
+  const s = isObj(input) ? input : {};
+  const d = defaultSettings();
+  const p = isObj(s.privacy) ? s.privacy : {};
+  const l = isObj(s.license) ? s.license : {};
+  const a = isObj(s.ai) ? s.ai : {};
+  const u = isObj(s.ui) ? s.ui : {};
+  return {
+    key: 'settings',
+    schemaVersion: SCHEMA_VERSION,
+    theme: oneOf(s.theme, ['dark', 'light', 'system'], d.theme),
+    locale: oneOf(s.locale, LANGS, d.locale),
+    defaultCurrency: oneOf(s.defaultCurrency, CURRENCIES, d.defaultCurrency),
+    hourlyTarget: num(s.hourlyTarget, d.hourlyTarget, 0, 10000),
+    privacy: {
+      enabled: bool(p.enabled, d.privacy.enabled),
+      blurAmounts: bool(p.blurAmounts, d.privacy.blurAmounts),
+      blurNames: bool(p.blurNames, d.privacy.blurNames)
+    },
+    license: {
+      tier: oneOf(l.tier, ['base', 'pro'], 'base'),
+      key: str(l.key, '', 80),
+      email: str(l.email, '', 200),
+      activatedAt: isoOrNull(l.activatedAt)
+    },
+    ai: {
+      provider: oneOf(a.provider, ['offline', 'openrouter', 'gemini'], 'offline'),
+      model: str(a.model, '', 120),
+      apiKey: str(a.apiKey, '', 300)
+    },
+    ui: {
+      snap: bool(u.snap, d.ui.snap),
+      density: oneOf(u.density, ['compact', 'comfortable'], d.ui.density),
+      toasts: bool(u.toasts, d.ui.toasts)
+    }
+  };
+}
+
+export function normalizeLayout(input) {
+  const s = isObj(input) ? input : {};
+  const vp = isObj(s.viewport) ? s.viewport : {};
+  const seen = new Set();
+  const windows = list(s.windows, (w) => {
+    if (!isObj(w)) return null;
+    const type = oneOf(w.type, WINDOW_TYPES, null);
+    if (!type) return null;
+    const id = vid(w.id);
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const rs = isObj(w.restore) ? w.restore : null;
+    return {
+      id,
+      type,
+      x: int(w.x, 40, -4000, 8000),
+      y: int(w.y, 40, 0, 8000),
+      w: int(w.w, 520, 240, 8000),
+      h: int(w.h, 380, 160, 8000),
+      z: int(w.z, 1, 0, 100000),
+      state: oneOf(w.state, ['normal', 'minimized', 'maximized'], 'normal'),
+      pinned: bool(w.pinned, false),
+      snap: w.snap === 'left' || w.snap === 'right' ? w.snap : null,
+      restore: rs ? { x: int(rs.x, 40), y: int(rs.y, 40), w: int(rs.w, 520, 240), h: int(rs.h, 380, 160) } : null
+    };
+  }, 24);
+  const preset = [1, 2, 3].includes(Number(s.preset)) ? Number(s.preset) : 'custom';
+  const activeWindowId = seen.has(s.activeWindowId) ? s.activeWindowId : null;
+  return {
+    id: validId(s.id) ? s.id : 'current',
+    schemaVersion: SCHEMA_VERSION,
+    name: str(s.name, 'layout', 80),
+    preset,
+    viewport: { w: int(vp.w, 1280, 0, 20000), h: int(vp.h, 720, 0, 20000) },
+    windows,
+    activeWindowId,
+    updatedAt: isoOrNull(s.updatedAt) || nowIso()
+  };
+}
+
+export function defaultLayout() {
+  return normalizeLayout({
+    id: 'current',
+    name: 'default',
+    preset: 2,
+    viewport: { w: 1280, h: 720 },
+    windows: [
+      { id: 'w_deals', type: 'deals', x: 16, y: 56, w: 620, h: 460, z: 1 },
+      { id: 'w_inbox', type: 'inbox', x: 652, y: 56, w: 600, h: 460, z: 2 }
+    ],
+    activeWindowId: 'w_deals'
+  });
+}
+
+/* ======================================================================
+ * migrations
+ * ==================================================================== */
+const LEGACY_STAGE = {
+  new: 'inbox', lead: 'inbox', inbox: 'inbox', qualifying: 'scoping', scoping: 'scoping',
+  quoted: 'proposal', proposal: 'proposal', negotiating: 'negotiation', negotiation: 'negotiation',
+  won: 'won', closed: 'won', lost: 'lost', dead: 'lost'
+};
+
+function v1to2(d) {
+  const o = { ...d };
+  if (typeof o.client === 'string') o.client = { name: o.client, company: o.company || '', email: o.email || '' };
+  if (o.budget === undefined && o.amount !== undefined) {
+    o.budget = { min: o.amount, max: o.amount, type: 'fixed' };
+  }
+  if (!o.stage && o.status) o.stage = LEGACY_STAGE[String(o.status).toLowerCase()] || 'inbox';
+  if (o.brief === undefined && typeof o.description === 'string') o.brief = { raw: o.description };
+  if (o.margin === undefined && o.hours !== undefined) o.margin = { estimatedHours: o.hours, quote: o.amount };
+  if (typeof o.score === 'number') o.score = { total: o.score };
+  if (!o.createdAt && o.created) o.createdAt = o.created;
+  return o;
+}
+const MIGRATIONS = { 1: v1to2 };
+
+export function migrateDeal(deal, from = 1) {
+  let d = isObj(deal) ? deal : {};
+  for (let v = from; v < SCHEMA_VERSION; v++) if (MIGRATIONS[v]) d = MIGRATIONS[v](d);
+  return normalizeDeal(d);
+}
+
+function readLegacyV1() {
+  try {
+    const raw = localStorage.getItem('lacekit:v1') || localStorage.getItem('lacekit');
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    const deals = Array.isArray(o) ? o : arr(o && o.deals);
+    return deals.length ? deals : null;
+  } catch (_) { return null; }
+}
+
+/* ======================================================================
+ * init / migrate / seed
+ * ==================================================================== */
+let backend = null;
+let ready = null;
+let activeLeadCache = null;
+
+export function init() {
+  if (ready) return ready;
+  ready = (async () => {
+    try {
+      const db = await openIdb();
+      backend = idbBackend(db);
+      await backend.get('meta', 'schema');
+    } catch (_) {
+      backend = lsBackend(pickArea());
+    }
+    await migrate();
+    await seedIfNeeded();
+    const al = await backend.get('meta', 'activeLead');
+    activeLeadCache = al && typeof al.value === 'string' ? al.value : null;
+    if (activeLeadCache && !(await backend.get('deals', activeLeadCache))) activeLeadCache = null;
+    return backend.kind;
+  })().catch((e) => { ready = null; throw e; });
+  return ready;
+}
+
+export function backendKind() { return backend ? backend.kind : null; }
+
+async function migrate() {
+  const meta = await backend.get('meta', 'schema');
+  let from = meta && Number.isFinite(meta.version) ? meta.version : 0;
+  if (from === 0) {
+    const existing = await backend.getAll('deals');
+    if (!existing.length) {
+      const legacy = readLegacyV1();
+      if (legacy) {
+        await backend.putMany('deals', legacy.map((d) => migrateDeal(d, 1)));
+        await backend.put('meta', { key: 'seeded', value: true });
+      }
+    }
+    from = 1;
+  }
+  if (from < SCHEMA_VERSION) {
+    const deals = await backend.getAll('deals');
+    const out = deals.filter((d) => (d.schemaVersion || 1) < SCHEMA_VERSION).map((d) => migrateDeal(d, d.schemaVersion || 1));
+    if (out.length) await backend.putMany('deals', out);
+    const st = await backend.get('settings', 'settings');
+    if (st) await backend.put('settings', normalizeSettings(st));
+    const ls = await backend.getAll('layouts');
+    if (ls.length) await backend.putMany('layouts', ls.map(normalizeLayout));
+  }
+  await backend.put('meta', { key: 'schema', version: SCHEMA_VERSION, migratedAt: nowIso(), from });
+}
+
+async function seedIfNeeded() {
+  const seeded = await backend.get('meta', 'seeded');
+  if (seeded && seeded.value) return;
+  const deals = await backend.getAll('deals');
+  if (!deals.length) await backend.putMany('deals', demoDeals());
+  if (!(await backend.get('settings', 'settings'))) await backend.put('settings', defaultSettings());
+  if (!(await backend.get('layouts', 'current'))) await backend.put('layouts', defaultLayout());
+  await backend.put('meta', { key: 'seeded', value: true });
+}
+
+export async function resetDemo() {
+  await init();
+  await backend.clear('deals');
+  await backend.putMany('deals', demoDeals());
+  await backend.put('meta', { key: 'seeded', value: true });
+  await setActiveLeadId(null);
+  emit('deals', { op: 'reset' });
+}
+
+export async function resetAll() {
+  await init();
+  for (const s of STORES) await backend.clear(s);
+  await backend.put('meta', { key: 'schema', version: SCHEMA_VERSION, migratedAt: nowIso(), from: SCHEMA_VERSION });
+  await backend.putMany('deals', demoDeals());
+  await backend.put('settings', defaultSettings());
+  await backend.put('layouts', defaultLayout());
+  await backend.put('meta', { key: 'seeded', value: true });
+  activeLeadCache = null;
+  emit('deals', { op: 'reset' });
+  emit('settings', { op: 'reset' });
+  emit('layouts', { op: 'reset' });
+  emit('packs', { op: 'reset' });
+  emit('activeLead', { id: null });
+}
+
+export async function getStorageInfo() {
+  await init();
+  const info = { backend: backend.kind, schemaVersion: SCHEMA_VERSION, usage: null, quota: null, persisted: null };
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const e = await navigator.storage.estimate();
+      info.usage = e.usage ?? null;
+      info.quota = e.quota ?? null;
+    }
+    if (navigator.storage && navigator.storage.persisted) info.persisted = await navigator.storage.persisted();
+  } catch (_) { /* noop */ }
+  return info;
+}
+export async function requestPersistence() {
+  try { return !!(navigator.storage && navigator.storage.persist && await navigator.storage.persist()); } catch (_) { return false; }
+}
+
+/* ======================================================================
+ * deals CRUD
+ * ==================================================================== */
+export async function listDeals({ stage, includeArchived = false, search = '' } = {}) {
+  await init();
+  let rows = await backend.getAll('deals');
+  if (!includeArchived) rows = rows.filter((d) => !d.archived);
+  if (stage) rows = rows.filter((d) => d.stage === stage);
+  const q = String(search || '').trim().toLowerCase();
+  if (q) {
+    rows = rows.filter((d) => [d.title, d.client.name, d.client.company, d.tags.join(' '), d.source.platform]
+      .join(' ').toLowerCase().includes(q));
+  }
+  return rows.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+export async function getDeal(id) {
+  await init();
+  return (await backend.get('deals', id)) || null;
+}
+
+export async function createDeal(partial = {}) {
+  await init();
+  const deal = normalizeDeal({ ...partial, id: partial.id && validId(partial.id) ? partial.id : undefined, createdAt: nowIso(), updatedAt: nowIso() });
+  await backend.put('deals', deal);
+  emit('deals', { op: 'create', id: deal.id });
+  return deal;
+}
+
+export async function updateDeal(id, patch = {}) {
+  await init();
+  const existing = await backend.get('deals', id);
+  if (!existing) throw new StorageError('NOT_FOUND', `deal ${id} not found`);
+  const merged = deepMerge(clone(existing), clone(patch));
+  merged.id = id;
+  merged.createdAt = existing.createdAt;
+  merged.updatedAt = nowIso();
+  if (merged.stage !== existing.stage) {
+    merged.closedAt = merged.stage === 'won' || merged.stage === 'lost' ? nowIso() : null;
+  }
+  if (patch.score && patch.score.factors && !Number.isFinite(patch.score.total)) delete merged.score.total;
+  if (patch.score) merged.score.updatedAt = nowIso();
+  const deal = normalizeDeal(merged);
+  await backend.put('deals', deal);
+  emit('deals', { op: 'update', id });
+  return deal;
+}
+
+export async function moveDeal(id, stage) {
+  if (!STAGES.includes(stage)) throw new StorageError('BAD_STAGE', `unknown stage ${stage}`);
+  return updateDeal(id, { stage });
+}
+
+export async function duplicateDeal(id) {
+  const d = await getDeal(id);
+  if (!d) throw new StorageError('NOT_FOUND', `deal ${id} not found`);
+  const copy = clone(d);
+  copy.id = uid('deal');
+  copy.title = `${d.title} (copy)`;
+  copy.stage = 'inbox';
+  copy.closedAt = null;
+  copy.invoices = [];
+  copy.milestones = copy.milestones.map((m) => ({ ...m, status: 'planned', invoiceId: '' }));
+  return createDeal(copy);
+}
+
+export async function archiveDeal(id, archived = true) { return updateDeal(id, { archived }); }
+
+export async function deleteDeal(id) {
+  await init();
+  await backend.del('deals', id);
+  if (activeLeadCache === id) await setActiveLeadId(null);
+  emit('deals', { op: 'delete', id });
+}
+
+/* ======================================================================
+ * active lead (single shared context)
+ * ==================================================================== */
+export function getActiveLeadId() { return activeLeadCache; }
+export async function setActiveLeadId(id) {
+  await init();
+  const next = id && (await backend.get('deals', id)) ? id : null;
+  if (next === activeLeadCache) return next;
+  activeLeadCache = next;
+  await backend.put('meta', { key: 'activeLead', value: next });
+  emit('activeLead', { id: next });
+  return next;
+}
+
+/* ======================================================================
+ * settings / privacy / license
+ * ==================================================================== */
+export async function getSettings() {
+  await init();
+  const s = await backend.get('settings', 'settings');
+  return s ? normalizeSettings(s) : defaultSettings();
+}
+export async function updateSettings(patch = {}) {
+  const cur = await getSettings();
+  const next = normalizeSettings(deepMerge(clone(cur), clone(patch)));
+  await backend.put('settings', next);
+  emit('settings', { op: 'update' });
+  return next;
+}
+export async function setPrivacy(enabled) {
+  const s = await updateSettings({ privacy: { enabled: !!enabled } });
+  emit('privacy', { enabled: s.privacy.enabled });
+  return s.privacy;
+}
+export async function togglePrivacy() {
+  const s = await getSettings();
+  return setPrivacy(!s.privacy.enabled);
+}
+export function licenseFormatOk(key) { return /^LK-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(String(key || '').trim().toUpperCase()); }
+export async function setLicense({ tier = 'pro', key = '', email = '' } = {}) {
+  const s = await updateSettings({ license: { tier, key: String(key).trim().toUpperCase(), email, activatedAt: tier === 'pro' ? nowIso() : null } });
+  emit('license', { tier: s.license.tier });
+  return s.license;
+}
+
+/* ======================================================================
+ * layouts
+ * ==================================================================== */
+export async function getLayout(id = 'current') {
+  await init();
+  const l = await backend.get('layouts', id);
+  return l ? normalizeLayout(l) : (id === 'current' ? defaultLayout() : null);
+}
+export async function saveLayout(layout) {
+  await init();
+  const l = normalizeLayout({ ...layout, updatedAt: nowIso() });
+  await backend.put('layouts', l);
+  emit('layouts', { op: 'save', id: l.id });
+  return l;
+}
+export async function listLayouts() {
+  await init();
+  return (await backend.getAll('layouts')).map(normalizeLayout);
+}
+export async function deleteLayout(id) {
+  if (id === 'current') throw new StorageError('PROTECTED', 'current layout cannot be deleted');
+  await init();
+  await backend.del('layouts', id);
+  emit('layouts', { op: 'delete', id });
+}
+export async function resetLayout() {
+  await init();
+  const l = defaultLayout();
+  await backend.put('layouts', l);
+  emit('layouts', { op: 'reset', id: 'current' });
+  return l;
+}
+
+/* ======================================================================
+ * lace-pack validation / install
+ * ==================================================================== */
+const SAFE_CSS_VALUE = /^[#a-zA-Z0-9\s.,%()\-'"\/+*]+$/;
+const BAD_CSS = /(url\s*\(|expression|@import|javascript:|<|>|\\|;|\{|\})/i;
+
+function safeRegexSource(src) {
+  if (typeof src !== 'string' || !src || src.length > 200) return false;
+  if (/\([^)]*[+*][^)]*\)[+*{]/.test(src)) return false; // nested quantifiers (ReDoS guard)
+  try { new RegExp(src, 'i'); return true; } catch (_) { return false; }
+}
+
+export function validatePack(input) {
+  const errors = [];
+  const warnings = [];
+  const p = input;
+  if (!isObj(p)) return { ok: false, errors: ['pack must be a JSON object'], warnings, pack: null };
+  if (p.type !== 'lace-pack') errors.push('type must be "lace-pack"');
+  if (Number(p.schemaVersion) !== SCHEMA_VERSION) errors.push(`schemaVersion must be ${SCHEMA_VERSION}`);
+  if (!validId(p.id)) errors.push('id is required (a-z, 0-9, _ - : .; up to 80 chars)');
+  if (typeof p.name !== 'string' || !p.name.trim()) errors.push('name is required');
+  if (typeof p.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(p.version)) errors.push('version must look like 1.0.0');
+  if (!isObj(p.contents)) errors.push('contents object is required');
+  if (errors.length) return { ok: false, errors, warnings, pack: null };
+
+  const c = p.contents;
+  for (const k of Object.keys(c)) if (!PACK_CONTENT_KEYS.includes(k)) warnings.push(`unknown contents key "${k}" was ignored`);
+
+  const contents = {};
+  contents.objections = list(c.objections, (x, i) => {
+    if (!isObj(x) || !validId(x.id)) { warnings.push(`objections[${i}] skipped: bad id`); return null; }
+    const replies = langMap(x.replies, 2000);
+    if (!Object.keys(replies).length) { warnings.push(`objections[${i}] skipped: no replies`); return null; }
+    return { id: x.id, label: str(x.label, x.id, 120), category: str(x.category, 'general', 60), replies };
+  }, 200);
+  contents.gapRules = list(c.gapRules, (x, i) => {
+    if (!isObj(x) || !validId(x.id)) { warnings.push(`gapRules[${i}] skipped: bad id`); return null; }
+    if (!safeRegexSource(x.pattern)) { warnings.push(`gapRules[${i}] skipped: unsafe or invalid pattern`); return null; }
+    const question = langMap(x.question, 500);
+    if (!Object.keys(question).length) { warnings.push(`gapRules[${i}] skipped: no question`); return null; }
+    return {
+      id: x.id, label: str(x.label, x.id, 120), pattern: x.pattern,
+      category: oneOf(x.category, GAP_CATEGORIES, 'other'),
+      severity: oneOf(x.severity, ['low', 'med', 'high'], 'med'), question
+    };
+  }, 300);
+  contents.replyTemplates = list(c.replyTemplates, (x, i) => {
+    if (!isObj(x) || !validId(x.id) || typeof x.text !== 'string' || !x.text.trim()) { warnings.push(`replyTemplates[${i}] skipped`); return null; }
+    return { id: x.id, lang: oneOf(x.lang, LANGS, 'en'), entryType: oneOf(x.entryType, ENTRY_TYPES, 'cold'), text: str(x.text, '', 6000) };
+  }, 300);
+  contents.offerTemplates = list(c.offerTemplates, (x, i) => {
+    if (!isObj(x) || !validId(x.id)) { warnings.push(`offerTemplates[${i}] skipped`); return null; }
+    const n = normalizeDeal({ offer: { tiers: x.tiers, addons: x.addons } }).offer;
+    return { id: x.id, name: str(x.name, x.id, 120), tiers: n.tiers, addons: n.addons };
+  }, 100);
+  contents.scopeTemplates = list(c.scopeTemplates, (x, i) => {
+    if (!isObj(x) || !validId(x.id)) { warnings.push(`scopeTemplates[${i}] skipped`); return null; }
+    const n = normalizeDeal({ scope: { items: x.items, exclusions: x.exclusions, assumptions: x.assumptions } }).scope;
+    return { id: x.id, name: str(x.name, x.id, 120), items: n.items, exclusions: n.exclusions, assumptions: n.assumptions };
+  }, 100);
+  contents.themes = list(c.themes, (x, i) => {
+    if (!isObj(x) || !validId(x.id) || !isObj(x.vars)) { warnings.push(`themes[${i}] skipped`); return null; }
+    const vars = {};
+    for (const [k, v] of Object.entries(x.vars)) {
+      if (!/^--(lk|offer)-[a-z0-9-]{1,40}$/.test(k)) { warnings.push(`themes[${i}] var "${k}" dropped: bad name`); continue; }
+      if (typeof v !== 'string' || v.length > 120 || BAD_CSS.test(v) || !SAFE_CSS_VALUE.test(v)) { warnings.push(`themes[${i}] var "${k}" dropped: unsafe value`); continue; }
+      vars[k] = v.trim();
+    }
+    if (!Object.keys(vars).length) { warnings.push(`themes[${i}] skipped: no valid vars`); return null; }
+    return { id: x.id, name: str(x.name, x.id, 120), mode: oneOf(x.mode, ['dark', 'light', 'both'], 'both'), target: oneOf(x.target, ['app', 'offer'], 'offer'), vars };
+  }, 50);
+  contents.deals = list(c.deals, (x) => (isObj(x) ? normalizeDeal({ ...x, id: undefined }) : null), 50);
+
+  const total = Object.values(contents).reduce((a, v) => a + v.length, 0);
+  if (!total) errors.push('pack has no valid content');
+  if (errors.length) return { ok: false, errors, warnings, pack: null };
+
+  const pack = {
+    id: p.id,
+    type: 'lace-pack',
+    schemaVersion: SCHEMA_VERSION,
+    name: str(p.name, '', 120),
+    niche: str(p.niche, '', 80),
+    version: p.version,
+    author: str(p.author, 'bleeding lace', 80),
+    description: str(p.description, '', 1000),
+    license: str(p.license, 'single-user', 80),
+    price: num(p.price, 0, 0, 1000),
+    createdAt: isoOrNull(p.createdAt) || nowIso(),
+    contents
+  };
+  return { ok: true, errors, warnings, pack };
+}
+
+export async function installPack(input, { importDeals = false } = {}) {
+  await init();
+  let obj = input;
+  if (typeof input === 'string') {
+    if (input.length > MAX_PACK_BYTES) throw new StorageError('TOO_BIG', 'pack is larger than 1.5 MB');
+    try { obj = JSON.parse(input); } catch (_) { throw new StorageError('BAD_JSON', 'pack is not valid JSON'); }
+  }
+  const r = validatePack(obj);
+  if (!r.ok) throw new StorageError('BAD_PACK', r.errors.join('; '), r);
+  const prev = await backend.get('packs', r.pack.id);
+  const record = { ...r.pack, enabled: prev ? prev.enabled !== false : true, installedAt: nowIso() };
+  if (prev) r.warnings.push(`pack "${record.id}" replaced (was ${prev.version})`);
+  await backend.put('packs', record);
+  let dealsAdded = 0;
+  if (importDeals && record.contents.deals.length) {
+    await backend.putMany('deals', record.contents.deals.map((d) => ({ ...d, id: uid('deal'), tags: [...new Set([...d.tags, `pack:${record.id}`])] })));
+    dealsAdded = record.contents.deals.length;
+    emit('deals', { op: 'import', count: dealsAdded });
+  }
+  emit('packs', { op: 'install', id: record.id });
+  return { pack: record, warnings: r.warnings, dealsAdded };
+}
+export async function listPacks() { await init(); return (await backend.getAll('packs')).sort((a, b) => a.name.localeCompare(b.name)); }
+export async function getPack(id) { await init(); return (await backend.get('packs', id)) || null; }
+export async function setPackEnabled(id, enabled) {
+  const p = await getPack(id);
+  if (!p) throw new StorageError('NOT_FOUND', `pack ${id} not found`);
+  p.enabled = !!enabled;
+  await backend.put('packs', p);
+  emit('packs', { op: 'toggle', id });
+  return p;
+}
+export async function removePack(id) { await init(); await backend.del('packs', id); emit('packs', { op: 'remove', id }); }
+export async function exportPack(id) {
+  const p = await getPack(id);
+  if (!p) throw new StorageError('NOT_FOUND', `pack ${id} not found`);
+  const { enabled, installedAt, ...clean } = p;
+  return JSON.stringify(clean, null, 2);
+}
+
+/* ======================================================================
+ * JSON export / import
+ * ==================================================================== */
+export async function buildExport({ include = ['deals', 'layouts', 'settings', 'packs'], redactSecrets = true, type = 'lace-export' } = {}) {
+  await init();
+  const out = { type, schemaVersion: SCHEMA_VERSION, exportedAt: nowIso(), redacted: !!redactSecrets, app: 'lace kit by bleeding lace' };
+  if (include.includes('deals')) out.deals = await backend.getAll('deals');
+  if (include.includes('layouts')) out.layouts = await backend.getAll('layouts');
+  if (include.includes('packs')) out.packs = await backend.getAll('packs');
+  if (include.includes('settings')) {
+    const { key, ...s } = await getSettings();
+    if (redactSecrets) { s.ai = { ...s.ai, apiKey: '' }; s.license = { tier: 'base', key: '', email: '', activatedAt: null }; }
+    out.settings = s;
+  }
+  return out;
+}
+
+export async function exportJson(opts = {}) {
+  const data = await buildExport(opts);
+  return JSON.stringify(data, null, 2);
+}
+
+async function applyPayload(data, mode) {
+  const summary = { deals: 0, layouts: 0, packs: 0, settings: false, warnings: [] };
+  const v = Number(data.schemaVersion || 1);
+  if (v > SCHEMA_VERSION) throw new StorageError('TOO_NEW', `file schemaVersion ${v} is newer than supported ${SCHEMA_VERSION}`);
+  if (mode === 'replace') {
+    if (data.deals) await backend.clear('deals');
+    if (data.layouts) await backend.clear('layouts');
+    if (data.packs) await backend.clear('packs');
+  }
+  if (Array.isArray(data.deals)) {
+    const deals = data.deals.map((d) => migrateDeal(d, Number(d && d.schemaVersion) || v));
+    await backend.putMany('deals', deals);
+    summary.deals = deals.length;
+  }
+  if (Array.isArray(data.layouts)) {
+    const ls = data.layouts.map(normalizeLayout);
+    if (ls.length) await backend.putMany('layouts', ls);
+    summary.layouts = ls.length;
+  }
+  if (Array.isArray(data.packs)) {
+    for (const p of data.packs) {
+      const r = validatePack(p);
+      if (r.ok) { await backend.put('packs', { ...r.pack, enabled: p.enabled !== false, installedAt: isoOrNull(p.installedAt) || nowIso() }); summary.packs++; }
+      else summary.warnings.push(`pack skipped: ${r.errors.join('; ')}`);
+    }
+  }
+  if (isObj(data.settings)) {
+    const cur = await getSettings();
+    let next = normalizeSettings(mode === 'replace' ? data.settings : deepMerge(clone(cur), clone(data.settings)));
+    if (data.redacted) { next = { ...next, ai: { ...next.ai, apiKey: cur.ai.apiKey }, license: cur.license }; }
+    await backend.put('settings', next);
+    summary.settings = true;
+  }
+  await backend.put('meta', { key: 'seeded', value: true });
+  if (activeLeadCache && !(await backend.get('deals', activeLeadCache))) await setActiveLeadId(null);
+  if (summary.deals) emit('deals', { op: 'import', count: summary.deals });
+  if (summary.layouts) emit('layouts', { op: 'import' });
+  if (summary.packs) emit('packs', { op: 'import' });
+  if (summary.settings) { emit('settings', { op: 'import' }); const s = await getSettings(); emit('privacy', { enabled: s.privacy.enabled }); }
+  return summary;
+}
+
+export async function importJson(text, { mode = 'merge' } = {}) {
+  await init();
+  if (typeof text !== 'string' || text.length > MAX_IMPORT_BYTES) throw new StorageError('TOO_BIG', 'file is empty or too large');
+  let data;
+  try { data = JSON.parse(text); } catch (_) { throw new StorageError('BAD_JSON', 'file is not valid JSON'); }
+  if (Array.isArray(data)) data = { type: 'lace-export', schemaVersion: 2, deals: data };
+  if (!isObj(data)) throw new StorageError('BAD_FORMAT', 'unexpected JSON root');
+  if (data.type === 'lace-pack') {
+    const r = await installPack(data);
+    return { kind: 'pack', packId: r.pack.id, warnings: r.warnings, deals: 0, layouts: 0, packs: 1, settings: false };
+  }
+  if (data.type !== 'lace-export' && data.type !== 'lace-backup') throw new StorageError('BAD_FORMAT', 'type must be "lace-export", "lace-pack" or "lace-backup"');
+  const summary = await applyPayload(data, mode === 'replace' ? 'replace' : 'merge');
+  return { kind: 'export', ...summary };
+}
+
+/* ======================================================================
+ * CSV export / import
+ * ==================================================================== */
+export const CSV_COLUMNS = [
+  'id', 'title', 'stage', 'language', 'currency',
+  'client_name', 'client_company', 'client_email', 'client_country',
+  'source_platform', 'entry_type', 'budget_min', 'budget_max', 'budget_type',
+  'deadline', 'score', 'hours', 'quote', 'hourly_target', 'real_rate', 'margin_pct',
+  'tags', 'notes', 'created_at', 'updated_at', 'closed_at'
+];
+
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  let s = typeof v === 'number' ? String(v) : String(v);
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",;\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function dealsToCsv(deals) {
+  const lines = [CSV_COLUMNS.join(',')];
+  for (const d of deals) {
+    lines.push([
+      d.id, d.title, d.stage, d.language, d.currency,
+      d.client.name, d.client.company, d.client.email, d.client.country,
+      d.source.platform, d.source.entryType, d.budget.min, d.budget.max, d.budget.type,
+      d.brief.deadline, d.score.total, d.margin.estimatedHours, d.margin.quote, d.margin.hourlyTarget, d.margin.realRate, d.margin.marginPct,
+      d.tags.join('|'), d.notes, d.createdAt, d.updatedAt, d.closedAt || ''
+    ].map(csvCell).join(','));
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}
+
+export async function exportCsv(opts = {}) {
+  const deals = await listDeals({ includeArchived: true, ...opts });
+  return dealsToCsv(deals);
+}
+
+export function parseCsv(text, delimiter) {
+  let t = String(text || '');
+  if (t.charCodeAt(0) === 0xFEFF) t = t.slice(1);
+  if (!delimiter) {
+    const first = t.split(/\r?\n/, 1)[0] || '';
+    delimiter = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+  }
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) {
+      if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === delimiter) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && t[i + 1] === '\n') i++;
+      row.push(cell); cell = ''; rows.push(row); row = [];
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim() !== ''));
+}
+
+function csvUnescape(s) { return /^'[=+\-@\t\r]/.test(s) ? s.slice(1) : s; }
+
+export async function importCsv(text, { mode = 'merge' } = {}) {
+  await init();
+  if (typeof text !== 'string' || text.length > MAX_IMPORT_BYTES) throw new StorageError('TOO_BIG', 'file is empty or too large');
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw new StorageError('BAD_CSV', 'csv needs a header row and at least one data row');
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  if (!head.includes('title')) throw new StorageError('BAD_CSV', 'csv must contain a "title" column');
+  const deals = [];
+  const warnings = [];
+  rows.slice(1).forEach((r, idx) => {
+    const g = {};
+    head.forEach((h, i) => { g[h] = csvUnescape(r[i] === undefined ? '' : r[i]); });
+    if (!g.title || !g.title.trim()) { warnings.push(`row ${idx + 2} skipped: empty title`); return; }
+    deals.push(normalizeDeal({
+      id: validId(g.id) ? g.id : undefined,
+      title: g.title, stage: g.stage, language: g.language, currency: g.currency,
+      client: { name: g.client_name, company: g.client_company, email: g.client_email, country: g.client_country },
+      source: { platform: g.source_platform || 'csv', entryType: g.entry_type },
+      budget: { min: g.budget_min, max: g.budget_max, type: g.budget_type },
+      brief: { deadline: g.deadline },
+      score: g.score !== undefined && g.score !== '' ? { total: Number(g.score) } : undefined,
+      margin: { estimatedHours: g.hours, quote: g.quote, hourlyTarget: g.hourly_target === '' ? undefined : g.hourly_target },
+      tags: g.tags ? g.tags.split('|').map((x) => x.trim()).filter(Boolean) : [],
+      notes: g.notes,
+      createdAt: g.created_at || undefined,
+      updatedAt: nowIso(),
+      closedAt: g.closed_at || undefined
+    }));
+  });
+  if (!deals.length) throw new StorageError('BAD_CSV', 'no valid rows found');
+  if (mode === 'replace') await backend.clear('deals');
+  await backend.putMany('deals', deals);
+  emit('deals', { op: 'import', count: deals.length });
+  return { kind: 'csv', deals: deals.length, warnings };
+}
+
+/* ======================================================================
+ * encrypted backup (.lacekit): PBKDF2-SHA256 + AES-GCM-256
+ * ==================================================================== */
+const te = new TextEncoder();
+const td = new TextDecoder();
+
+function bytesToB64(bytes) {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  return btoa(bin);
+}
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function requireCrypto() {
+  if (!globalThis.crypto || !crypto.subtle) throw new StorageError('NO_CRYPTO', 'Web Crypto is unavailable (https or localhost is required)');
+}
+async function deriveKey(password, salt, iterations, usage) {
+  const material = await crypto.subtle.importKey('raw', te.encode(String(password).normalize('NFKC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    usage
+  );
+}
+
+export async function createBackup(password) {
+  requireCrypto();
+  if (typeof password !== 'string' || password.length < 8) throw new StorageError('WEAK_PASSWORD', 'password must be at least 8 characters');
+  const payload = await buildExport({ include: ['deals', 'layouts', 'settings', 'packs'], redactSecrets: false, type: 'lace-backup' });
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: te.encode(BACKUP_AAD) },
+    key,
+    te.encode(JSON.stringify(payload))
+  ));
+  return JSON.stringify({
+    type: BACKUP_TYPE,
+    v: SCHEMA_VERSION,
+    createdAt: nowIso(),
+    kdf: 'PBKDF2',
+    hash: 'SHA-256',
+    iterations: PBKDF2_ITERATIONS,
+    cipher: 'AES-GCM',
+    salt: bytesToB64(salt),
+    iv: bytesToB64(iv),
+    data: bytesToB64(ct)
+  });
+}
+
+export async function decryptBackup(text, password) {
+  requireCrypto();
+  let env;
+  try { env = JSON.parse(text); } catch (_) { throw new StorageError('BAD_BACKUP', 'file is not a valid .lacekit backup'); }
+  if (!isObj(env) || env.type !== BACKUP_TYPE || env.cipher !== 'AES-GCM' || env.kdf !== 'PBKDF2' || env.hash !== 'SHA-256') {
+    throw new StorageError('BAD_BACKUP', 'unsupported backup format');
+  }
+  if (Number(env.v) > SCHEMA_VERSION) throw new StorageError('TOO_NEW', 'backup was made by a newer version');
+  const iterations = Number(env.iterations);
+  if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000) throw new StorageError('BAD_BACKUP', 'invalid iteration count');
+  let salt; let iv; let data;
+  try { salt = b64ToBytes(env.salt); iv = b64ToBytes(env.iv); data = b64ToBytes(env.data); } catch (_) { throw new StorageError('BAD_BACKUP', 'corrupted backup'); }
+  if (salt.length < 16 || iv.length !== 12 || data.length < 16) throw new StorageError('BAD_BACKUP', 'corrupted backup');
+  const key = await deriveKey(String(password || ''), salt, iterations, ['decrypt']);
+  let plain;
+  try {
+    plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: te.encode(BACKUP_AAD) }, key, data);
+  } catch (_) {
+    throw new StorageError('BAD_PASSWORD', 'wrong password or corrupted backup');
+  }
+  let payload;
+  try { payload = JSON.parse(td.decode(plain)); } catch (_) { throw new StorageError('BAD_BACKUP', 'backup payload is damaged'); }
+  if (!isObj(payload) || payload.type !== 'lace-backup') throw new StorageError('BAD_BACKUP', 'unexpected backup payload');
+  return payload;
+}
+
+export async function restoreBackup(text, password, { mode = 'replace' } = {}) {
+  await init();
+  if (typeof text !== 'string' || text.length > MAX_IMPORT_BYTES) throw new StorageError('TOO_BIG', 'file is empty or too large');
+  const payload = await decryptBackup(text, password);
+  payload.redacted = false;
+  const summary = await applyPayload(payload, mode === 'merge' ? 'merge' : 'replace');
+  return { kind: 'backup', ...summary };
+}
+
+/* ======================================================================
+ * file helpers (browser)
+ * ==================================================================== */
+export function stamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
+}
+export function downloadFile(filename, content, mime = 'application/octet-stream') {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+export function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new StorageError('NO_FILE', 'no file selected'));
+    if (file.size > MAX_IMPORT_BYTES) return reject(new StorageError('TOO_BIG', 'file is larger than 25 MB'));
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(new StorageError('READ_FAILED', 'could not read file'));
+    fr.readAsText(file);
+  });
+}
+export async function downloadJson() { downloadFile(`lace-kit-${stamp()}.json`, await exportJson(), 'application/json'); }
+export async function downloadCsv() { downloadFile(`lace-kit-deals-${stamp()}.csv`, await exportCsv(), 'text/csv;charset=utf-8'); }
+export async function downloadBackup(password) { downloadFile(`lace-kit-backup-${stamp()}.lacekit`, await createBackup(password), 'application/octet-stream'); }
+
+/* ======================================================================
+ * demo deals (6, every field populated)
+ * ==================================================================== */
+export function demoDeals(base = Date.now()) {
+  const iso = (daysAgo, h = 10) => new Date(base - daysAgo * 86400000 + (h - 10) * 3600000).toISOString();
+  const day = (daysFromNow) => new Date(base + daysFromNow * 86400000).toISOString().slice(0, 10);
+  const gap = (id, category, question, severity, resolved = false) => ({ id, category, question, severity, resolved });
+  const item = (id, label, hours, included = true) => ({ id, label, hours, included });
+  const offer = (p, sel, theme, validDays) => ({
+    tiers: p.tiers.map((t, i) => ({ id: `t${i + 1}`, name: t[0], price: t[1], hours: t[2], features: t[3], recommended: i === 1 })),
+    addons: p.addons.map((a, i) => ({ id: `a${i + 1}`, label: a[0], price: a[1], hours: a[2], selected: !!a[3] })),
+    selectedTier: sel, themeId: theme, validUntil: day(validDays)
+  });
+
+  return [
+    /* 1 — inbox */
+    {
+      id: 'deal_demo_1', title: 'shopify store redesign + catalog migration', stage: 'inbox', language: 'en', currency: 'USD',
+      client: { name: 'Maya Collins', company: 'Northwind Goods', email: 'maya@northwindgoods.example', country: 'US', timezone: 'America/Chicago' },
+      source: { platform: 'upwork', url: 'https://example.com/jobs/northwind', entryType: 'invite', receivedAt: iso(1, 9) },
+      budget: { min: 3000, max: 5000, type: 'fixed' },
+      brief: {
+        raw: 'we need to refresh our shopify store, make it feel more premium and move ~400 products from woocommerce. want it live before black friday. we also might need subscriptions later.',
+        summary: 'visual refresh + woocommerce → shopify migration of ~400 skus before black friday',
+        deadline: day(38), deliverables: ['homepage + pdp + collection redesign', 'catalog migration (~400 skus)', 'basic seo redirects']
+      },
+      gaps: [
+        gap('g1', 'deliverables', 'which templates are in scope: homepage only or pdp, collection, cart, account?', 'high'),
+        gap('g2', 'tech', 'is the theme custom or a modified existing theme? who owns the current design files?', 'med'),
+        gap('g3', 'content', 'who writes and photographs product content for the new layouts?', 'med'),
+        gap('g4', 'budget', '"subscriptions later" — is that in this budget or a separate phase?', 'high')
+      ],
+      score: { total: 62, factors: { budgetFit: 70, clarity: 45, clientQuality: 78, scopeSafety: 40, timeline: 65 }, updatedAt: iso(1, 10) },
+      margin: { hourlyTarget: 70, estimatedHours: 52, bufferPct: 25, overheadPct: 10, feesPct: 10, quote: 4200 },
+      offer: offer({
+        tiers: [['essential', 3200, 40, ['homepage + pdp redesign', 'catalog migration (csv)', '1 revision round']],
+          ['growth', 4200, 52, ['everything in essential', 'collection + cart redesign', 'seo redirects map', '2 revision rounds']],
+          ['premium', 5600, 70, ['everything in growth', 'custom sections kit', 'performance pass', '3 revision rounds']]],
+        addons: [['subscriptions setup', 900, 12, false], ['email flows (3)', 600, 8, false], ['product photo retouch (50)', 450, 6, false]]
+      }, 't2', 'default', 14),
+      scope: { items: [item('s1', 'homepage redesign', 10), item('s2', 'product page template', 12), item('s3', 'collection template', 8), item('s4', 'catalog migration', 14), item('s5', 'subscriptions', 12, false)], exclusions: ['copywriting', 'photography', 'paid apps licences'], assumptions: ['client provides woocommerce export', 'brand assets ready at kickoff'], revisionsIncluded: 2, frozenAt: null },
+      changeRequests: [], milestones: [], invoices: [],
+      decisions: [{ id: 'd1', at: iso(1, 9), kind: 'process', text: 'invited via upwork; client wants a call before sending a proposal', by: 'client', channel: 'chat' }],
+      objections: [], replies: [],
+      roi: { savedHours: 2 }, tags: ['ecommerce', 'shopify', 'q4'], notes: 'strong client history (14 hires, 4.9). scope unclear — send gap questions first.',
+      archived: false, createdAt: iso(1, 9), updatedAt: iso(1, 10)
+    },
+    /* 2 — scoping */
+    {
+      id: 'deal_demo_2', title: 'сайт для юридичної фірми (webflow)', stage: 'scoping', language: 'uk', currency: 'USD',
+      client: { name: 'Олена Мельник', company: 'Право & Партнери', email: 'olena@pravo-partners.example', country: 'UA', timezone: 'Europe/Kyiv' },
+      source: { platform: 'direct', url: '', entryType: 'referral', receivedAt: iso(6, 12) },
+      budget: { min: 2200, max: 2800, type: 'fixed' },
+      brief: {
+        raw: 'потрібен новий сайт на 8–10 сторінок: послуги, команда, кейси, блог, форма консультації. текст частково є, фото команди зробимо самі. хочемо двомовність (укр/англ).',
+        summary: 'сайт-візитка 8–10 сторінок з двомовністю на webflow',
+        deadline: day(30), deliverables: ['дизайн 8–10 сторінок', 'webflow cms для блогу та кейсів', 'укр/англ локалізація', 'форма консультації + crm-вебхук']
+      },
+      gaps: [
+        gap('g1', 'content', 'хто перекладає контент на англійську і хто вичитує юридичні формулювання?', 'high'),
+        gap('g2', 'stakeholders', 'хто остаточно затверджує дизайн — одна особа чи партнери разом?', 'med'),
+        gap('g3', 'legal', 'чи потрібна політика cookies та gdpr-банер?', 'low', true)
+      ],
+      score: { total: 74, factors: { budgetFit: 80, clarity: 70, clientQuality: 85, scopeSafety: 62, timeline: 72 }, updatedAt: iso(5, 10) },
+      margin: { hourlyTarget: 55, estimatedHours: 34, bufferPct: 20, overheadPct: 8, feesPct: 0, quote: 2500 },
+      offer: offer({
+        tiers: [['lite', 1900, 26, ['6 сторінок', 'форма консультації', 'укр мова']],
+          ['standard', 2500, 34, ['10 сторінок', 'cms блог + кейси', 'укр + англ', 'crm-вебхук']],
+          ['plus', 3300, 46, ['все зі standard', 'анімації та мікроінтеракції', 'базове seo', 'навчання команди']]],
+        addons: [['додаткова мова', 450, 6, false], ['seo-аудит', 300, 4, true]]
+      }, 't2', 'default', 10),
+      scope: { items: [item('s1', 'ux-структура та вайрфрейми', 6), item('s2', 'дизайн 10 сторінок', 12), item('s3', 'верстка webflow + cms', 12), item('s4', 'локалізація', 4)], exclusions: ['написання текстів', 'фотозйомка', 'юридична перевірка контенту'], assumptions: ['контент передається до кінця тижня 2'], revisionsIncluded: 2, frozenAt: null },
+      changeRequests: [], milestones: [], invoices: [],
+      decisions: [
+        { id: 'd1', at: iso(6, 12), kind: 'scope', text: 'домовились: 10 сторінок максимум, блог і кейси через cms', by: 'both', channel: 'call' },
+        { id: 'd2', at: iso(4, 15), kind: 'deadline', text: 'запуск до кінця наступного місяця, контент від клієнта — до 10-го числа', by: 'both', channel: 'email' }
+      ],
+      objections: [{ id: 'o1', key: 'need_to_think', status: 'open', note: 'радиться з партнерами, відповідь до п’ятниці', at: iso(3, 11) }],
+      replies: [{ id: 'r1', at: iso(6, 14), lang: 'uk', mode: 'offline', entryType: 'referral', text: 'дякую за довіру та рекомендацію. щоб точно оцінити, мені потрібно уточнити три речі: хто готує переклад, хто затверджує дизайн і чи є вже бренд-книга. після цього надішлю три варіанти пакетів.', outcome: 'replied' }],
+      roi: { savedHours: 3 }, tags: ['webflow', 'legal', 'bilingual'], notes: 'реферал від попереднього клієнта. тримати рамки 10 сторінок.',
+      archived: false, createdAt: iso(6, 12), updatedAt: iso(3, 11)
+    },
+    /* 3 — proposal */
+    {
+      id: 'deal_demo_3', title: 'brand identity + guidelines for saas launch', stage: 'proposal', language: 'en', currency: 'EUR',
+      client: { name: 'Jonas Weber', company: 'Lumio Analytics', email: 'jonas@lumio.example', country: 'DE', timezone: 'Europe/Berlin' },
+      source: { platform: 'linkedin', url: 'https://example.com/in/jonasweber', entryType: 'inbound', receivedAt: iso(11, 8) },
+      budget: { min: 6000, max: 9000, type: 'fixed' },
+      brief: {
+        raw: 'we are launching a b2b analytics product in q2. need logo, color system, typography, a compact brand guideline and launch assets (og images, slide template). we have a naming already.',
+        summary: 'full brand identity for a b2b saas launch incl. guideline and launch assets',
+        deadline: day(45), deliverables: ['logo system', 'colour + type system', 'brand guideline pdf (20–30 p.)', 'slide template', 'og/social assets']
+      },
+      gaps: [
+        gap('g1', 'stakeholders', 'are the two cofounders aligned on brand direction? who has final say?', 'med', true),
+        gap('g2', 'deliverables', 'is motion (logo animation) expected?', 'low', true),
+        gap('g3', 'legal', 'trademark search for the name — client or studio?', 'med')
+      ],
+      score: { total: 83, factors: { budgetFit: 88, clarity: 82, clientQuality: 84, scopeSafety: 74, timeline: 86 }, updatedAt: iso(8, 10) },
+      margin: { hourlyTarget: 85, estimatedHours: 70, bufferPct: 15, overheadPct: 12, feesPct: 0, quote: 8400 },
+      offer: offer({
+        tiers: [['core', 6200, 52, ['logo system', 'colour + type', 'mini guideline (10 p.)']],
+          ['launch', 8400, 70, ['everything in core', 'full guideline (25 p.)', 'slide template', 'og/social kit']],
+          ['studio', 11200, 96, ['everything in launch', 'logo motion', 'icon set (40)', 'brand workshop']]],
+        addons: [['logo motion (10 s)', 1200, 14, false], ['icon set (40)', 1500, 18, false], ['trademark pre-check', 400, 5, true]]
+      }, 't2', 'default', 7),
+      scope: { items: [item('s1', 'discovery workshop', 6), item('s2', 'logo exploration + refinement', 22), item('s3', 'colour + typography system', 10), item('s4', 'guideline document', 18), item('s5', 'launch assets', 14)], exclusions: ['naming', 'website design', 'trademark filing'], assumptions: ['one consolidated feedback per round', 'decision maker present in reviews'], revisionsIncluded: 3, frozenAt: iso(8, 10) },
+      changeRequests: [], milestones: [
+        { id: 'm1', title: 'kickoff deposit (40%)', amount: 3360, dueDate: day(3), status: 'planned', invoiceId: '' },
+        { id: 'm2', title: 'identity approved (40%)', amount: 3360, dueDate: day(24), status: 'planned', invoiceId: '' },
+        { id: 'm3', title: 'final handoff (20%)', amount: 1680, dueDate: day(45), status: 'planned', invoiceId: '' }
+      ], invoices: [],
+      decisions: [
+        { id: 'd1', at: iso(9, 11), kind: 'scope', text: 'motion is out of scope unless booked as add-on', by: 'both', channel: 'call' },
+        { id: 'd2', at: iso(8, 10), kind: 'price', text: 'eur pricing, vat reverse charge, 40/40/20 payments', by: 'both', channel: 'email' }
+      ],
+      objections: [{ id: 'o1', key: 'send_proposal_only', status: 'handled', note: 'agreed to a 20-min walkthrough before sending final pdf', at: iso(9, 12) }],
+      replies: [{ id: 'r1', at: iso(11, 9), lang: 'en', mode: 'offline', entryType: 'inbound', text: 'thanks for reaching out — a launch-ready identity is exactly what i do. before i quote, i would like to align on three points: final decision maker, motion needs, and trademark responsibility. i can share a three-tier proposal within 48 hours after that.', outcome: 'replied' }],
+      roi: { savedHours: 5 }, tags: ['branding', 'saas', 'eu'], notes: 'proposal sent, awaiting reply. follow up in 3 days.',
+      archived: false, createdAt: iso(11, 8), updatedAt: iso(2, 16)
+    },
+    /* 4 — negotiation */
+    {
+      id: 'deal_demo_4', title: 'мобильный лендинг + интеграция с crm', stage: 'negotiation', language: 'ru', currency: 'USD',
+      client: { name: 'Игорь Соколов', company: 'Студия «Вектор»', email: 'igor@vector-studio.example', country: 'KZ', timezone: 'Asia/Almaty' },
+      source: { platform: 'telegram', url: '', entryType: 'cold', receivedAt: iso(15, 13) },
+      budget: { min: 900, max: 1500, type: 'fixed' },
+      brief: {
+        raw: 'нужен адаптивный лендинг для услуги ремонта, заявки должны падать в amocrm и в телеграм. бюджет ограничен, нужно быстро. потом, возможно, добавим калькулятор стоимости.',
+        summary: 'лендинг + заявки в amocrm и telegram, срок короткий, бюджет ограничен',
+        deadline: day(12), deliverables: ['адаптивный лендинг (1 страница)', 'форма → amocrm', 'уведомления в telegram', 'базовая аналитика']
+      },
+      gaps: [
+        gap('g1', 'access', 'есть ли доступ к amocrm и права на создание вебхуков?', 'high', true),
+        gap('g2', 'content', 'тексты и фото объектов готовы или нужен копирайтер?', 'med'),
+        gap('g3', 'deliverables', 'калькулятор стоимости — в этом проекте или отдельным этапом?', 'high')
+      ],
+      score: { total: 51, factors: { budgetFit: 42, clarity: 55, clientQuality: 50, scopeSafety: 38, timeline: 60 }, updatedAt: iso(4, 10) },
+      margin: { hourlyTarget: 45, estimatedHours: 22, bufferPct: 30, overheadPct: 8, feesPct: 5, quote: 1250 },
+      offer: offer({
+        tiers: [['старт', 900, 16, ['лендинг на готовой сетке', 'форма в telegram']],
+          ['стандарт', 1250, 22, ['индивидуальный дизайн', 'форма → amocrm', 'telegram-уведомления']],
+          ['про', 1700, 32, ['всё из «стандарта»', 'калькулятор стоимости', 'сквозная аналитика']]],
+        addons: [['калькулятор стоимости', 350, 8, false], ['ускоренный запуск (5 дней)', 250, 0, false]]
+      }, 't2', 'default', 5),
+      scope: { items: [item('s1', 'дизайн мобильной и десктопной версий', 8), item('s2', 'вёрстка', 7), item('s3', 'интеграция amocrm + telegram', 5), item('s4', 'калькулятор', 8, false)], exclusions: ['копирайтинг', 'настройка рекламных кампаний', 'хостинг и домен'], assumptions: ['доступы к amocrm в первый день', 'один согласующий'], revisionsIncluded: 2, frozenAt: iso(3, 12) },
+      changeRequests: [
+        { id: 'c1', title: 'калькулятор стоимости', description: 'клиент просит добавить калькулятор в рамках текущей цены', hours: 8, rate: 45, price: 360, status: 'sent', createdAt: iso(2, 12), decidedAt: null },
+        { id: 'c2', title: 'вторая версия hero-блока', description: 'новый вариант первого экрана после согласования', hours: 3, rate: 45, price: 135, status: 'draft', createdAt: iso(1, 15), decidedAt: null }
+      ],
+      milestones: [
+        { id: 'm1', title: 'предоплата 50%', amount: 625, dueDate: day(1), status: 'planned', invoiceId: '' },
+        { id: 'm2', title: 'сдача проекта 50%', amount: 625, dueDate: day(12), status: 'planned', invoiceId: '' }
+      ], invoices: [],
+      decisions: [
+        { id: 'd1', at: iso(3, 12), kind: 'scope', text: 'калькулятор не входит в базовую цену — оформляем как доплату', by: 'me', channel: 'chat' },
+        { id: 'd2', at: iso(2, 17), kind: 'price', text: 'скидку не даём, предложены варианты «старт» и «стандарт»', by: 'me', channel: 'chat' }
+      ],
+      objections: [
+        { id: 'o1', key: 'too_expensive', status: 'open', note: 'просит уложиться в 900', at: iso(3, 13) },
+        { id: 'o2', key: 'need_discount', status: 'handled', note: 'предложил урезать объём вместо скидки', at: iso(2, 17) },
+        { id: 'o3', key: 'scope_creep_free', status: 'open', note: 'ждёт калькулятор «в подарок»', at: iso(2, 12) }
+      ],
+      replies: [{ id: 'r1', at: iso(3, 14), lang: 'ru', mode: 'offline', entryType: 'cold', text: 'понимаю, что бюджет ограничен. вместо скидки предлагаю сократить объём: пакет «старт» на готовой сетке за 900 или «стандарт» с интеграцией amocrm за 1250. калькулятор оформим отдельным пунктом.', outcome: 'replied' }],
+      roi: { savedHours: 4 }, tags: ['landing', 'crm', 'tight-budget'], notes: 'держим границу объёма. скидок нет, только урезание scope.',
+      archived: false, createdAt: iso(15, 13), updatedAt: iso(1, 15)
+    },
+    /* 5 — won */
+    {
+      id: 'deal_demo_5', title: 'monthly product-design retainer (fintech)', stage: 'won', language: 'en', currency: 'USD',
+      client: { name: 'Priya Nair', company: 'Finlane', email: 'priya@finlane.example', country: 'GB', timezone: 'Europe/London' },
+      source: { platform: 'direct', url: '', entryType: 'repeat', receivedAt: iso(48, 10) },
+      budget: { min: 4500, max: 4500, type: 'fixed' },
+      brief: {
+        raw: 'continue our collaboration: 3-month retainer for ux/ui on the mobile app — onboarding, kyc flow and savings goals. 40 hours per month, weekly sync.',
+        summary: '3-month ux/ui retainer, 40 h/month, onboarding + kyc + savings goals',
+        deadline: day(40), deliverables: ['onboarding flow', 'kyc flow', 'savings goals feature', 'design system updates']
+      },
+      gaps: [gap('g1', 'deliverables', 'what counts as "design system updates" per month?', 'low', true), gap('g2', 'stakeholders', 'who is the single point of feedback in engineering?', 'med', true)],
+      score: { total: 91, factors: { budgetFit: 92, clarity: 88, clientQuality: 96, scopeSafety: 84, timeline: 92 }, updatedAt: iso(46, 10) },
+      margin: { hourlyTarget: 90, estimatedHours: 120, bufferPct: 5, overheadPct: 8, feesPct: 0, quote: 13500 },
+      offer: offer({
+        tiers: [['focus', 9000, 80, ['80 h over 3 months', 'bi-weekly sync']],
+          ['retainer', 13500, 120, ['120 h over 3 months', 'weekly sync', 'priority turnaround']],
+          ['embedded', 18000, 160, ['160 h over 3 months', 'weekly sync + async support', 'design system ownership']]],
+        addons: [['extra 10 h block', 1000, 10, true], ['workshop day', 1400, 8, false]]
+      }, 't2', 'default', -40),
+      scope: { items: [item('s1', 'onboarding flow', 36), item('s2', 'kyc flow', 40), item('s3', 'savings goals', 34), item('s4', 'design system maintenance', 10)], exclusions: ['front-end implementation', 'user research recruiting'], assumptions: ['feedback within 2 working days'], revisionsIncluded: 3, frozenAt: iso(46, 10) },
+      changeRequests: [
+        { id: 'c1', title: 'extra onboarding variant (a/b)', description: 'second onboarding flow for experiment', hours: 10, rate: 100, price: 1000, status: 'approved', createdAt: iso(30, 11), decidedAt: iso(29, 9) },
+        { id: 'c2', title: 'dark-mode audit', description: 'review of all screens in dark mode', hours: 6, rate: 100, price: 600, status: 'approved', createdAt: iso(18, 11), decidedAt: iso(17, 10) },
+        { id: 'c3', title: 'marketing page refresh', description: 'out of retainer scope', hours: 12, rate: 100, price: 1200, status: 'rejected', createdAt: iso(10, 11), decidedAt: iso(9, 10) }
+      ],
+      milestones: [
+        { id: 'm1', title: 'month 1', amount: 4500, dueDate: day(-18), status: 'paid', invoiceId: 'i1' },
+        { id: 'm2', title: 'month 2', amount: 4500, dueDate: day(-1), status: 'invoiced', invoiceId: 'i2' },
+        { id: 'm3', title: 'month 3', amount: 4500, dueDate: day(28), status: 'planned', invoiceId: '' }
+      ],
+      invoices: [
+        { id: 'i1', number: 'LK-2025-001', milestoneId: 'm1', amount: 4500, issuedAt: day(-30), dueAt: day(-18), paidAt: day(-20), status: 'paid', note: 'retainer — month 1' },
+        { id: 'i2', number: 'LK-2025-002', milestoneId: 'm2', amount: 4500, issuedAt: day(-8), dueAt: day(-1), paidAt: '', status: 'overdue', note: 'retainer — month 2' }
+      ],
+      decisions: [
+        { id: 'd1', at: iso(46, 10), kind: 'process', text: 'weekly sync on tuesday; async feedback in shared figma comments', by: 'both', channel: 'call' },
+        { id: 'd2', at: iso(30, 11), kind: 'scope', text: 'a/b onboarding variant billed as a separate change request', by: 'both', channel: 'email' },
+        { id: 'd3', at: iso(9, 10), kind: 'scope', text: 'marketing page refresh declined; may return as new project', by: 'client', channel: 'chat' }
+      ],
+      objections: [{ id: 'o1', key: 'no_prepay', status: 'handled', note: 'switched to monthly invoicing in advance', at: iso(47, 12) }],
+      replies: [{ id: 'r1', at: iso(48, 11), lang: 'en', mode: 'offline', entryType: 'repeat', text: 'great to hear from you again. happy to continue — i can hold 40 hours a month starting next week. proposal with three retainer sizes attached.', outcome: 'won' }],
+      roi: { savedHours: 14 }, tags: ['retainer', 'fintech', 'repeat'], notes: 'month 2 invoice overdue — send reminder from invoices window.',
+      archived: false, createdAt: iso(48, 10), updatedAt: iso(1, 9), closedAt: iso(46, 10), closeReason: 'repeat client, retainer signed'
+    },
+    /* 6 — lost */
+    {
+      id: 'deal_demo_6', title: 'відеомонтаж: пакет для інтернет-магазину', stage: 'lost', language: 'uk', currency: 'USD',
+      client: { name: 'Тарас Бондаренко', company: 'Karpaty Outdoor', email: 'taras@karpaty-outdoor.example', country: 'UA', timezone: 'Europe/Kyiv' },
+      source: { platform: 'instagram', url: '', entryType: 'cold', receivedAt: iso(27, 14) },
+      budget: { min: 400, max: 700, type: 'fixed' },
+      brief: {
+        raw: 'потрібно 12 коротких відео (reels/tiktok) на місяць для спорядження: монтаж, субтитри, музика. матеріал знімаємо самі. шукаємо на довгий термін.',
+        summary: '12 коротких відео на місяць, монтаж + субтитри, довгострокова співпраця',
+        deadline: day(-10), deliverables: ['12 reels/tiktok на місяць', 'субтитри укр', 'підбір ліцензійної музики']
+      },
+      gaps: [
+        gap('g1', 'budget', 'чи враховано в бюджет ліцензійну музику та шрифти?', 'med', true),
+        gap('g2', 'deliverables', 'скільки правок на одне відео вважається нормою?', 'high', true)
+      ],
+      score: { total: 44, factors: { budgetFit: 35, clarity: 60, clientQuality: 48, scopeSafety: 36, timeline: 55 }, updatedAt: iso(22, 10) },
+      margin: { hourlyTarget: 35, estimatedHours: 24, bufferPct: 30, overheadPct: 8, feesPct: 0, quote: 780 },
+      offer: offer({
+        tiers: [['6 відео', 420, 12, ['6 reels', 'субтитри', '1 правка']],
+          ['12 відео', 780, 24, ['12 reels', 'субтитри', '2 правки', 'музика']],
+          ['20 відео', 1200, 38, ['20 reels', 'субтитри', '2 правки', 'музика', 'обкладинки']]],
+        addons: [['обкладинки для reels', 120, 3, false], ['терміновий монтаж 24 год', 90, 0, false]]
+      }, 't2', 'default', -20),
+      scope: { items: [item('s1', 'монтаж 12 відео', 18), item('s2', 'субтитри', 4), item('s3', 'музика та звук', 2)], exclusions: ['зйомка', 'сценарії'], assumptions: ['матеріал передається за 3 дні до дедлайну'], revisionsIncluded: 2, frozenAt: null },
+      changeRequests: [], milestones: [], invoices: [],
+      decisions: [{ id: 'd1', at: iso(24, 12), kind: 'price', text: 'клієнт попросив 12 відео за 450; відмовився піднімати бюджет', by: 'client', channel: 'chat' }],
+      objections: [
+        { id: 'o1', key: 'found_cheaper', status: 'lost', note: 'знайшов монтажера за 450 на місяць', at: iso(23, 13) },
+        { id: 'o2', key: 'trial_task_free', status: 'handled', note: 'запропонував платне тестове відео зі знижкою', at: iso(25, 12) }
+      ],
+      replies: [{ id: 'r1', at: iso(26, 10), lang: 'uk', mode: 'offline', entryType: 'cold', text: 'вітаю! бачу, що ви випускаєте якісний контент про спорядження. можу взяти монтаж 12 коротких відео на місяць зі стабільним терміном 48 годин. щоб оцінити, уточніть, будь ласка, скільки правок ви зазвичай робите.', outcome: 'lost' }],
+      roi: { savedHours: 1 }, tags: ['video', 'cold', 'low-budget'], notes: 'програли за ціною. висновок: холодні заходи з бюджетом нижче порогу — одразу з мінімальним пакетом.',
+      archived: false, createdAt: iso(27, 14), updatedAt: iso(22, 10), closedAt: iso(22, 10), closeReason: 'found cheaper editor (budget mismatch)'
+    }
+  ].map(normalizeDeal);
+}
+
+/* ======================================================================
+ * default export (convenient namespace)
+ * ==================================================================== */
+const storage = {
+  init, backendKind, getStorageInfo, requestPersistence, on, events,
+  listDeals, getDeal, createDeal, updateDeal, moveDeal, duplicateDeal, archiveDeal, deleteDeal,
+  getActiveLeadId, setActiveLeadId,
+  getSettings, updateSettings, setPrivacy, togglePrivacy, setLicense, licenseFormatOk,
+  getLayout, saveLayout, listLayouts, deleteLayout, resetLayout, defaultLayout,
+  validatePack, installPack, listPacks, getPack, setPackEnabled, removePack, exportPack,
+  exportJson, importJson, exportCsv, importCsv, dealsToCsv, parseCsv,
+  createBackup, restoreBackup, decryptBackup,
+  downloadJson, downloadCsv, downloadBackup, downloadFile, readFileAsText,
+  resetDemo, resetAll, demoDeals, calcMargin, scoreTotal,
+  normalizeDeal, normalizeSettings, normalizeLayout, migrateDeal
+};
+export default storage;
